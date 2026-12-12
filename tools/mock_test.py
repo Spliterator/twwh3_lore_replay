@@ -14,7 +14,12 @@ SCRIPT = os.path.join(ROOT, "src", "script", "campaign", "mod", "lore_replay.lua
 
 MOCK = r"""
 out = function(s) end
-io.open = function() return nil end
+dump_text = {}
+io.open = function(path)
+  if path ~= "lore_replay_ui_dump.txt" then return nil end
+  return { write = function(_, ...) for _, v in ipairs({ ... }) do table.insert(dump_text, tostring(v)) end end, close = function() end }
+end
+os.date = function() return "now " end
 
 -- listeners / timers -------------------------------------------------------
 local listeners = {}
@@ -84,6 +89,7 @@ shown = {}
 cm = {}
 function cm:add_first_tick_callback(f) self.first_tick = f end
 function cm:repeat_real_callback(f) self.poll = f end
+function cm:callback(f) f() end
 function cm:get_local_faction() return faction end
 function cm:get_character_by_cqi(c)
   for _, ch in ipairs({ tyrant, firebelly, nobody }) do if ch:command_queue_index() == c then return ch end end
@@ -111,6 +117,8 @@ function Uic:Position() return self.x, self.y end
 function Uic:Dimensions() return 30, 30 end
 function Uic:MoveTo(x, y) self.x, self.y = x, y end
 function Uic:GetContextObjectId(t) return self.ctx and self.ctx[t] end
+function Uic:ChildCount() return #self.kids end
+function Uic:Find(i) return self.kids[i + 1] end
 UIComponent = function(u) return u end
 local root = new("root")
 holder = new("unit_info_panel_holder", root)
@@ -192,6 +200,12 @@ expect(button().state == "inactive", "inactive with nothing shown")
 local before = #shown
 CampaignUI.TriggerCampaignScriptEvent(7, "lore_replay:u:999")
 expect(#shown == before, "unknown unit refused")
+
+-- the UI dump ran when the panel first showed and lists the button
+local dump = table.concat(dump_text)
+expect(dump:find("unit info panel visible"), "dump written")
+expect(dump:find("root > unit_info_panel_holder > button_holder > lore_replay_button"), "dump lists the button path")
+expect(dump:find("unit=101"), "dump shows context ids")
 
 -- Lore mod missing
 unit_lore_lib = nil

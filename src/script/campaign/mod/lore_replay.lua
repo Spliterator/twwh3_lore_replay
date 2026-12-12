@@ -211,6 +211,88 @@ local function resolve(faction, kind, cqi)
 end
 
 ---------------------------------------------------------------------------
+-- diagnostics: dump the real UI layout around the unit info panel
+---------------------------------------------------------------------------
+
+local DUMP_PATH = "lore_replay_ui_dump.txt"
+local DUMP_IDS = {
+    unit_info_panel_holder = true,
+    unit_information = true,
+    button_holder = true,
+    info_toggle_holder = true,
+    button_info_toggle = true,
+    stats_toggle = true,
+    info_panel = true,
+    agent_details = true,
+    [BUTTON_ID] = true,
+}
+local dumps_left = 3
+
+local function describe_uic(c)
+    local x, y = c:Position()
+    local w, h = c:Dimensions()
+    local unit = c:GetContextObjectId("CcoCampaignUnit")
+    local char = c:GetContextObjectId("CcoCampaignCharacter")
+    return string.format(
+        "%s vis=%s/%s pos=%d,%d size=%dx%d unit=%s char=%s",
+        c:Id(),
+        tostring(c:Visible()),
+        tostring(c:Visible(true)),
+        x,
+        y,
+        w,
+        h,
+        tostring(unit),
+        tostring(char)
+    )
+end
+
+local function walk(c, path, depth, visit)
+    visit(c, path, depth)
+    for i = 0, c:ChildCount() - 1 do
+        local child = UIComponent(c:Find(i))
+        walk(child, path .. " > " .. child:Id(), depth + 1, visit)
+    end
+end
+
+local function dump_ui(reason)
+    if dumps_left <= 0 then
+        return
+    end
+    dumps_left = dumps_left - 1
+    local f = io.open(DUMP_PATH, "a")
+    if not f then
+        return
+    end
+    f:write("==== ", os.date("%Y-%m-%d %H:%M:%S "), "v", VERSION, " dump: ", reason, "\n")
+    local subtree_root
+    walk(core:get_ui_root(), "root", 0, function(c, path)
+        if DUMP_IDS[c:Id()] then
+            f:write(path, "\n    ", describe_uic(c), "\n")
+            if c:Id() == "unit_information" and c:Visible(true) and not subtree_root then
+                subtree_root = c
+            end
+        end
+    end)
+    if subtree_root then
+        f:write("-- visible unit_information subtree (depth <= 4):\n")
+        walk(subtree_root, "unit_information", 0, function(c, _, depth)
+            if depth <= 4 then
+                f:write(string.rep("  ", depth), describe_uic(c), "\n")
+            end
+        end)
+    end
+    f:close()
+end
+
+local function safe_dump(reason)
+    local ok, err = pcall(dump_ui, reason)
+    if not ok then
+        log("ui dump failed: %s", tostring(err))
+    end
+end
+
+---------------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------------
 
@@ -271,7 +353,14 @@ local function get_or_create_button(holder)
     return button
 end
 
+local polls = 0
+local dumped_visible = false
+
 local function refresh()
+    polls = polls + 1
+    if polls == 20 then
+        safe_dump("5 s after start") -- whether the holder exists at all, and where
+    end
     local holder = panel_holder()
     if not holder or not holder:Visible(true) then
         return
@@ -279,6 +368,12 @@ local function refresh()
     local button = get_or_create_button(holder)
     if not button then
         return
+    end
+    if not dumped_visible then
+        dumped_visible = true
+        cm:callback(function()
+            safe_dump("unit info panel visible")
+        end, 0.5)
     end
     local kind, cqi = panel_target(holder)
     local faction = cm:get_local_faction(true)
