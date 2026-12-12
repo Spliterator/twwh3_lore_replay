@@ -25,7 +25,7 @@ local POLL_MS = 250
 local FALLBACK_IMAGE = 6763
 
 local DEFAULTS = {
-    debug_log = false,
+    debug_log = true, -- TEMP for the placement test build; set back to false before release
 }
 
 ---------------------------------------------------------------------------
@@ -234,7 +234,7 @@ local function describe_uic(c)
     local unit = c:GetContextObjectId("CcoCampaignUnit")
     local char = c:GetContextObjectId("CcoCampaignCharacter")
     return string.format(
-        "%s vis=%s/%s pos=%d,%d size=%dx%d unit=%s char=%s",
+        "%s vis=%s/%s pos=%d,%d size=%dx%d prio=%s unit=%s char=%s",
         c:Id(),
         tostring(c:Visible()),
         tostring(c:Visible(true)),
@@ -242,6 +242,7 @@ local function describe_uic(c)
         y,
         w,
         h,
+        tostring(c.Priority and c:Priority()),
         tostring(unit),
         tostring(char)
     )
@@ -331,16 +332,31 @@ end
 local last_shown -- "kind:cqi:event", to skip redundant SetState/tooltip calls
 local current -- { kind, cqi } of the panel target while the button is active
 
--- Placement inside the visible panel (unit_information), measured in game at 2560x1440: the
--- round stats/description button in the header has its right edge 21 px in from the panel's
--- right edge and its centre 62 px below the panel's top. Ours sits just left of it.
+-- Placement, measured in game at 2560x1440: the round stats/description button in the panel
+-- header has its right edge 21 px in from the panel's right edge and its centre 57 px below the top
+-- of info_panel. Ours sits just left of it.
 local BUTTON_SIZE = 28
 local FROM_RIGHT = 21 + 26 + 6 -- vanilla button's inset + its width + gap
-local CENTRE_Y = 62
+local CENTRE_Y = 57
+
+-- The button must be a child of the layer that draws the panel's background (info_panel for units
+-- and lords, agent_details for heroes on their own). As a child of unit_information it was drawn
+-- behind that background and only showed when it sat outside the panel.
+local function button_parent(holder)
+    local info = find_uicomponent(holder, "unit_information", "info_parent", "info_panel")
+    local agent = find_uicomponent(holder, "unit_information", "info_parent", "agent_details")
+        or find_uicomponent(holder, "agent_details")
+    if info and info:Visible() then
+        return info
+    end
+    if agent and agent:Visible() then
+        return agent
+    end
+    return info or agent or find_uicomponent(holder, "unit_information") or holder
+end
 
 local function get_or_create_button(holder)
-    -- unit_information is what's on screen; its button_holder (with the vanilla pin) is hidden.
-    local parent = find_uicomponent(holder, "unit_information") or holder
+    local parent = button_parent(holder)
     local button = find_uicomponent(parent, BUTTON_ID)
     if button then
         return button
@@ -352,8 +368,8 @@ local function get_or_create_button(holder)
         button:SetCanResizeHeight(true)
         button:Resize(BUTTON_SIZE, BUTTON_SIZE)
     end)
-    -- The template docks to the parent's bottom-left (where MoveTo's result ended up in game), so
-    -- dock to the top-right instead and offset from there; that also follows the panel around.
+    -- The template docks to the parent's bottom-left, so dock to the top-right instead and offset
+    -- from there; that also follows the panel around.
     local _, bh = button:Dimensions()
     local docked = pcall(function()
         button:SetDockingPoint(3) -- top right
@@ -365,6 +381,9 @@ local function get_or_create_button(holder)
         local bw = button:Dimensions()
         button:MoveTo(px + pw - FROM_RIGHT - bw, py + CENTRE_Y - math.floor(bh / 2))
     end
+    pcall(function()
+        button:PropagatePriority(parent:Priority() + 1)
+    end)
     log("created button under %s (docked %s)", parent:Id(), tostring(docked))
     last_shown = nil
     return button

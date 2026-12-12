@@ -116,6 +116,8 @@ function Uic:SetTooltipText(t) self.tooltip = t end
 function Uic:SetVisible(v) self.visible = v end
 function Uic:Visible() return self.visible end
 function Uic:Position() return self.x, self.y end
+function Uic:Priority() return 100 end
+function Uic:PropagatePriority(p) self.prio = p end
 function Uic:Dimensions() return self.w or 30, self.h or 30 end
 function Uic:SetDockingPoint(d) self.dock = d end
 function Uic:SetDockOffset(x, y) self.dock_x, self.dock_y = x, y end
@@ -133,6 +135,9 @@ local bh = new("button_holder", holder)
 local th = new("info_toggle_holder", bh)
 local tog = new("button_info_toggle", th); tog.x, tog.y = 400, 100
 info = new("unit_information", holder); info.x, info.y, info.w, info.h = 8, 435, 290, 592
+local ip = new("info_parent", info)
+info_panel = new("info_panel", ip)
+agent_details = new("agent_details", ip); agent_details.visible = false
 function core:get_ui_root() return root end
 function find_uicomponent(start, ...)
   local cur = start
@@ -166,8 +171,9 @@ local function last() return shown[#shown] end
 -- regular unit, listed under a shared event
 show("CcoCampaignUnit", 101)
 expect(button() and button().state == "active", "button active for ogres_1")
-expect(button().dock == 3 and button().dock_x == -53 and button().dock_y == 62 - 14, "docked top-right, left of the header button")
-expect(find_uicomponent(info, "lore_replay_button"), "button lives in the visible panel")
+expect(button().dock == 3 and button().dock_x == -53 and button().dock_y == 57 - 14, "docked top-right, left of the header button")
+expect(find_uicomponent(info_panel, "lore_replay_button"), "button lives in info_panel (drawn over its background)")
+expect(button().prio == 101, "button raised above its parent")
 click()
 expect(#shown == 1 and last().title == "ogres_event_title" and last().img == 1111, "ogres event shown")
 expect(last().x == 10 and last().y == 20, "located at the army's general")
@@ -212,7 +218,7 @@ expect(#shown == before, "unknown unit refused")
 -- the UI dump ran when the panel first showed and lists the button
 local dump = table.concat(dump_text)
 expect(dump:find("unit info panel visible"), "dump written")
-expect(dump:find("root > unit_info_panel_holder > unit_information > lore_replay_button"), "dump lists the button path")
+expect(dump:find("root > unit_info_panel_holder > unit_information > info_parent > info_panel > lore_replay_button"), "dump lists the button path")
 expect(dump:find("unit=101"), "dump shows context ids")
 
 -- Lore mod missing

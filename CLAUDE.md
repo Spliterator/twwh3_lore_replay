@@ -29,4 +29,6 @@ unit_info_panel_holder_parent > unit_info_panel_holder > unit_information; the C
 unit_information. Its button_holder (vanilla pin) is hidden, and Visible(true) returned false for everything,
 so the script does not gate on visibility. The round_small_button template docks bottom-left (MoveTo left it
 under the panel's bottom-left corner), so the button uses SetDockingPoint(3) + SetDockOffset instead.
+Docked as a child of unit_information it vanished: it is drawn behind the background, which belongs to
+info_parent > info_panel (or agent_details for lone heroes). Now parented there and priority-raised.
 Verified 2026-12-12: clicking it replayed the Skeleton Warriors lore event. Top-right placement not yet seen.
