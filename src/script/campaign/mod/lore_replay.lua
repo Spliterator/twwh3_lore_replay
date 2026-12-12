@@ -1,0 +1,390 @@
+-- Lore Replay (campaign) - companion to "Lore" (Workshop 2789857945, ll_lore_3.pack)
+--
+-- The Lore mod shows a lore event the first time you recruit each unit or lord/hero type, then
+-- never again. This mod adds a book button to the unit information panel (next to the vanilla
+-- pin toggle). Clicking it replays the Lore event for the unit, lord or hero the panel is showing.
+--
+-- The lore data comes from the Lore mod's own global libraries, so units it adds in later
+-- updates work without changes here:
+--   unit_lore_lib.get_lore()                       event key -> { unit keys }
+--   agent_lore_lib.get_lore_from_culture(culture)  event key -> { character subtype keys }
+--   *.get_image_from_culture(culture)              event picture index
+-- The event is shown with the same call and keys the Lore mod uses. Its "already fired" flags
+-- are not touched, so replaying never changes what the Lore mod does on its own.
+--
+-- The click goes through CampaignUI.TriggerCampaignScriptEvent -> UITrigger, so the event is
+-- created in a synchronised model event (multiplayer safe).
+
+local MOD_KEY = "lore_replay"
+local VERSION = "@VERSION@"
+local LOG_PATH = "lore_replay_log.txt"
+local BUTTON_ID = "lore_replay_button"
+local TRIGGER_PREFIX = "lore_replay:"
+local ICON = "ui/skins/default/icon_encyclopedia.png"
+local POLL_MS = 250
+local FALLBACK_IMAGE = 6763
+
+local DEFAULTS = {
+    debug_log = false,
+}
+
+---------------------------------------------------------------------------
+-- settings / logging
+---------------------------------------------------------------------------
+
+local function read_setting(key)
+    if get_mct then
+        local ok, val = pcall(function()
+            local mod = get_mct():get_mod_by_key(MOD_KEY)
+            local opt = mod and mod:get_option_by_key(key)
+            return opt and opt:get_finalized_setting()
+        end)
+        if ok and val ~= nil then
+            return val
+        end
+    end
+    return DEFAULTS[key]
+end
+
+local function log(fmt, ...)
+    local ok, msg = pcall(string.format, fmt, ...)
+    if not ok then
+        msg = tostring(fmt)
+    end
+    out("[lore_replay] " .. msg)
+    if not read_setting("debug_log") then
+        return
+    end
+    local f = io.open(LOG_PATH, "a")
+    if f then
+        f:write(os.date("%Y-%m-%d %H:%M:%S "), msg, "\n")
+        f:close()
+    end
+end
+
+---------------------------------------------------------------------------
+-- lore lookup (via the Lore mod's libraries)
+---------------------------------------------------------------------------
+
+local function lore_mod_loaded()
+    return type(unit_lore_lib) == "table" and type(agent_lore_lib) == "table"
+end
+
+local unit_index -- unit key -> event key, built on first use
+
+local function unit_event(unit_key)
+    if not unit_index then
+        unit_index = {}
+        local ok, lore = pcall(unit_lore_lib.get_lore)
+        if ok and type(lore) == "table" then
+            for event_key, keys in pairs(lore) do
+                for _, k in ipairs(keys) do
+                    -- A unit listed under several events: prefer the event named after the unit.
+                    if not unit_index[k] or event_key == k then
+                        unit_index[k] = event_key
+                    end
+                end
+            end
+        end
+    end
+    return unit_index[unit_key]
+end
+
+local function agent_event(culture, subtype)
+    local ok, lore = pcall(agent_lore_lib.get_lore_from_culture, culture)
+    if not ok or type(lore) ~= "table" then
+        return nil
+    end
+    local found
+    for event_key, subtypes in pairs(lore) do
+        for _, s in ipairs(subtypes) do
+            if s == subtype then
+                if event_key == subtype then
+                    return event_key
+                end
+                found = found or event_key
+            end
+        end
+    end
+    return found
+end
+
+local function image_for(lib, culture)
+    local ok, img = pcall(lib.get_image_from_culture, culture)
+    if ok and type(img) == "number" then
+        return img
+    end
+    ok, img = pcall(unit_lore_lib.get_image_from_culture, culture)
+    if ok and type(img) == "number" then
+        return img
+    end
+    return FALLBACK_IMAGE
+end
+
+---------------------------------------------------------------------------
+-- model lookups
+---------------------------------------------------------------------------
+
+local function find_unit(faction, cqi)
+    local forces = faction:military_force_list()
+    for i = 0, forces:num_items() - 1 do
+        local units = forces:item_at(i):unit_list()
+        for j = 0, units:num_items() - 1 do
+            local u = units:item_at(j)
+            if u:command_queue_index() == cqi then
+                return u
+            end
+        end
+    end
+    return nil
+end
+
+local function valid(obj)
+    return obj and not obj:is_null_interface()
+end
+
+-- What the panel target resolves to: { event, lib, culture, x, y, name } or nil, reason.
+-- kind is "u" (CcoCampaignUnit cqi) or "c" (CcoCampaignCharacter cqi).
+local function resolve(faction, kind, cqi)
+    if not lore_mod_loaded() then
+        return nil, "The Lore mod isn't enabled."
+    end
+    local culture = faction:culture()
+
+    local character, unit
+    if kind == "c" then
+        character = cm:get_character_by_cqi(cqi)
+        if not valid(character) then
+            return nil, "Character not found."
+        end
+    else
+        unit = find_unit(faction, cqi)
+        if not unit then
+            return nil, "Only works on your own units."
+        end
+        if unit:has_unit_commander() then
+            character = unit:unit_commander()
+        end
+    end
+
+    if valid(character) then
+        if character:faction():name() ~= faction:name() then
+            return nil, "Only works on your own characters."
+        end
+        local subtype = character:character_subtype_key()
+        local ev = agent_event(culture, subtype)
+        if ev then
+            return {
+                event = ev,
+                lib = agent_lore_lib,
+                culture = culture,
+                x = character:logical_position_x(),
+                y = character:logical_position_y(),
+                what = subtype,
+            }
+        end
+        if not unit then
+            return nil, "The Lore mod has no entry for this character."
+        end
+    end
+
+    local key = unit:unit_key()
+    local ev = unit_event(key)
+    if not ev then
+        return nil, "The Lore mod has no entry for this unit."
+    end
+    local pos = unit:force_commander()
+    if not valid(pos) then
+        pos = character
+    end
+    if not valid(pos) then
+        pos = faction:has_faction_leader() and faction:faction_leader() or nil
+    end
+    return {
+        event = ev,
+        lib = unit_lore_lib,
+        culture = culture,
+        x = valid(pos) and pos:logical_position_x() or 0,
+        y = valid(pos) and pos:logical_position_y() or 0,
+        what = key,
+    }
+end
+
+---------------------------------------------------------------------------
+-- UI
+---------------------------------------------------------------------------
+
+local function panel_holder()
+    return find_uicomponent(core:get_ui_root(), "unit_info_panel_holder")
+end
+
+-- The unit or character the unit info panel is showing: kind ("u"/"c"), cqi.
+local function panel_target(holder)
+    local candidates = {
+        holder,
+        find_uicomponent(holder, "unit_information"),
+        find_uicomponent(holder, "info_panel"),
+        find_uicomponent(holder, "agent_details"),
+        find_uicomponent(holder, "agent_panel"),
+    }
+    for _, c in ipairs(candidates) do
+        if c then
+            local id = tonumber(c:GetContextObjectId("CcoCampaignUnit"))
+            if id then
+                return "u", id
+            end
+        end
+    end
+    for _, c in ipairs(candidates) do
+        if c then
+            local id = tonumber(c:GetContextObjectId("CcoCampaignCharacter"))
+            if id then
+                return "c", id
+            end
+        end
+    end
+    return nil
+end
+
+local last_shown -- "kind:cqi:event", to skip redundant SetState/tooltip calls
+local current -- { kind, cqi } of the panel target while the button is active
+
+local function get_or_create_button(holder)
+    local parent = find_uicomponent(holder, "button_holder") or holder
+    local button = find_uicomponent(parent, BUTTON_ID)
+    if button then
+        return button
+    end
+    button = UIComponent(parent:CreateComponent(BUTTON_ID, "ui/templates/round_small_button"))
+    button:SetImagePath(ICON)
+    -- Sit just left of the vanilla pin toggle.
+    local anchor = find_uicomponent(parent, "info_toggle_holder", "button_info_toggle")
+        or find_uicomponent(parent, "info_toggle_holder")
+    if anchor then
+        local ax, ay = anchor:Position()
+        local _, ah = anchor:Dimensions()
+        local bw, bh = button:Dimensions()
+        button:MoveTo(ax - bw - 4, ay + math.floor((ah - bh) / 2))
+    end
+    log("created button under %s", parent:Id())
+    last_shown = nil
+    return button
+end
+
+local function refresh()
+    local holder = panel_holder()
+    if not holder or not holder:Visible(true) then
+        return
+    end
+    local button = get_or_create_button(holder)
+    if not button then
+        return
+    end
+    local kind, cqi = panel_target(holder)
+    local faction = cm:get_local_faction(true)
+    local info, reason
+    if not kind then
+        reason = "Select one of your units, lords or heroes."
+    elseif not valid(faction) then
+        reason = "No local faction."
+    else
+        info, reason = resolve(faction, kind, cqi)
+    end
+
+    local key = tostring(kind) .. ":" .. tostring(cqi) .. ":" .. tostring(info and info.event or reason)
+    if key == last_shown then
+        return
+    end
+    last_shown = key
+
+    local tt = "[[col:yellow]]Replay lore[[/col]]\nShow the Lore event for this unit again."
+    if info then
+        current = { kind = kind, cqi = cqi }
+        button:SetVisible(true)
+        button:SetState("active")
+        button:SetTooltipText(tt, true)
+    else
+        current = nil
+        button:SetVisible(true)
+        button:SetState("inactive")
+        button:SetTooltipText(tt .. "\n\n[[col:red]]" .. reason .. "[[/col]]", true)
+    end
+end
+
+---------------------------------------------------------------------------
+-- listeners
+---------------------------------------------------------------------------
+
+local function on_trigger(context)
+    local kind, cqi = string.match(string.sub(context:trigger(), #TRIGGER_PREFIX + 1), "^(%a):(%d+)$")
+    cqi = tonumber(cqi)
+    if not kind or not cqi then
+        log("bad trigger %s", context:trigger())
+        return
+    end
+    local faction
+    local factions = cm:model():world():faction_list()
+    for i = 0, factions:num_items() - 1 do
+        local f = factions:item_at(i)
+        if f:command_queue_index() == context:faction_cqi() then
+            faction = f
+            break
+        end
+    end
+    if not faction then
+        log("trigger from unknown faction %s", tostring(context:faction_cqi()))
+        return
+    end
+    local info, reason = resolve(faction, kind, cqi)
+    if not info then
+        log("replay refused for %s %s: %s", kind, tostring(cqi), tostring(reason))
+        return
+    end
+    log("replaying %s for %s (%s %s)", info.event, info.what, kind, tostring(cqi))
+    cm:show_message_event_located(
+        faction:name(),
+        info.event .. "_title",
+        info.event .. "_subtitle",
+        info.event .. "_description",
+        info.x,
+        info.y,
+        true,
+        image_for(info.lib, info.culture)
+    )
+end
+
+local function init()
+    log("v%s loaded (Lore mod %s)", VERSION, lore_mod_loaded() and "found" or "NOT FOUND")
+
+    cm:repeat_real_callback(function()
+        local ok, err = pcall(refresh)
+        if not ok then
+            log("refresh failed: %s", tostring(err))
+        end
+    end, POLL_MS, "lore_replay_poll")
+
+    core:add_listener("lore_replay_click", "ComponentLClickUp", function(context)
+        return context.string == BUTTON_ID
+    end, function()
+        if not current then
+            return
+        end
+        local faction = cm:get_local_faction(true)
+        log("clicked: %s %s", current.kind, tostring(current.cqi))
+        CampaignUI.TriggerCampaignScriptEvent(
+            faction:command_queue_index(),
+            TRIGGER_PREFIX .. current.kind .. ":" .. tostring(current.cqi)
+        )
+    end, true)
+
+    core:add_listener("lore_replay_trigger", "UITrigger", function(context)
+        return string.sub(context:trigger(), 1, #TRIGGER_PREFIX) == TRIGGER_PREFIX
+    end, function(context)
+        local ok, err = pcall(on_trigger, context)
+        if not ok then
+            log("replay failed: %s", tostring(err))
+        end
+    end, true)
+end
+
+cm:add_first_tick_callback(init)

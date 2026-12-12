@@ -1,0 +1,218 @@
+"""Run the campaign script against a mocked game (LuaJIT via lupa) and check the replay flow.
+
+usage: mock_test.py
+Exits non-zero on failure.
+"""
+
+import os
+import sys
+
+from lupa import luajit21
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+SCRIPT = os.path.join(ROOT, "src", "script", "campaign", "mod", "lore_replay.lua")
+
+MOCK = r"""
+out = function(s) end
+io.open = function() return nil end
+
+-- listeners / timers -------------------------------------------------------
+local listeners = {}
+core = {}
+function core:add_listener(name, event, cond, cb, persist)
+  table.insert(listeners, { event = event, cond = cond, cb = cb })
+end
+function fire(event, context)
+  for _, l in ipairs(listeners) do
+    if l.event == event and (l.cond == true or l.cond(context)) then l.cb(context) end
+  end
+end
+
+-- the Lore mod's libraries ---------------------------------------------------
+unit_lore_lib = {}
+function unit_lore_lib.get_lore() return {
+  ogres_event = { "ogres_0", "ogres_1" },
+  ironguts_0 = { "ironguts_0" },
+} end
+function unit_lore_lib.get_image_from_culture(c) return 1111 end
+agent_lore_lib = {}
+function agent_lore_lib.get_lore_from_culture(c)
+  assert(c == "ogr_culture")
+  return { tyrant_event = { "tyrant", "tyrant_camp" }, firebelly = { "firebelly" } }
+end
+function agent_lore_lib.get_image_from_culture(c) return 2222 end
+
+-- model ----------------------------------------------------------------------
+local function obj(t) t.is_null_interface = function() return false end return t end
+faction = obj{}
+function faction:name() return "ogr_faction" end
+function faction:culture() return "ogr_culture" end
+function faction:command_queue_index() return 7 end
+function faction:has_faction_leader() return true end
+
+local function char(cqi, subtype, x, y)
+  local c = obj{}
+  function c:command_queue_index() return cqi end
+  function c:character_subtype_key() return subtype end
+  function c:faction() return faction end
+  function c:logical_position_x() return x end
+  function c:logical_position_y() return y end
+  return c
+end
+local tyrant = char(42, "tyrant", 10, 20)
+local firebelly = char(43, "firebelly", 30, 40)
+local nobody = char(44, "no_lore_hero", 1, 1)
+function faction:faction_leader() return tyrant end
+
+local function unit(cqi, key, commander)
+  local u = obj{}
+  function u:command_queue_index() return cqi end
+  function u:unit_key() return key end
+  function u:has_unit_commander() return commander ~= nil end
+  function u:unit_commander() return commander end
+  function u:force_commander() return tyrant end
+  return u
+end
+local units = { unit(100, "tyrant_unit", tyrant), unit(101, "ogres_1"), unit(102, "ironguts_0"), unit(103, "gnoblars") }
+local function list(items)
+  return { num_items = function() return #items end, item_at = function(_, i) return items[i + 1] end }
+end
+local force = { unit_list = function() return list(units) end }
+function faction:military_force_list() return list({ force }) end
+
+shown = {}
+cm = {}
+function cm:add_first_tick_callback(f) self.first_tick = f end
+function cm:repeat_real_callback(f) self.poll = f end
+function cm:get_local_faction() return faction end
+function cm:get_character_by_cqi(c)
+  for _, ch in ipairs({ tyrant, firebelly, nobody }) do if ch:command_queue_index() == c then return ch end end
+end
+function cm:model() return { world = function() return { faction_list = function() return list({ faction }) end } end } end
+function cm:show_message_event_located(f, t, s, d, x, y, p, img)
+  table.insert(shown, { faction = f, title = t, x = x, y = y, img = img })
+end
+
+-- UI ---------------------------------------------------------------------------
+local Uic = {}; Uic.__index = Uic
+local function new(id, parent)
+  local u = setmetatable({ id = id, kids = {}, state = "active", visible = true, x = 0, y = 0 }, Uic)
+  if parent then table.insert(parent.kids, u) end
+  return u
+end
+function Uic:Id() return self.id end
+function Uic:CreateComponent(id) return new(id, self) end
+function Uic:SetImagePath(p) self.image = p end
+function Uic:SetState(s) self.state = s end
+function Uic:SetTooltipText(t) self.tooltip = t end
+function Uic:SetVisible(v) self.visible = v end
+function Uic:Visible() return self.visible end
+function Uic:Position() return self.x, self.y end
+function Uic:Dimensions() return 30, 30 end
+function Uic:MoveTo(x, y) self.x, self.y = x, y end
+function Uic:GetContextObjectId(t) return self.ctx and self.ctx[t] end
+UIComponent = function(u) return u end
+local root = new("root")
+holder = new("unit_info_panel_holder", root)
+local bh = new("button_holder", holder)
+local th = new("info_toggle_holder", bh)
+local tog = new("button_info_toggle", th); tog.x, tog.y = 400, 100
+info = new("unit_information", holder)
+function core:get_ui_root() return root end
+function find_uicomponent(start, ...)
+  local cur = start
+  for _, id in ipairs({ ... }) do
+    local found
+    local function dfs(n) for _, k in ipairs(n.kids) do if k.id == id then found = k return end dfs(k) if found then return end end end
+    dfs(cur)
+    if not found then return nil end
+    cur = found
+  end
+  return cur
+end
+function button() return find_uicomponent(root, "lore_replay_button") end
+function show(kind, cqi)
+  info.ctx = cqi and { [kind] = tostring(cqi) } or nil
+  cm.poll()
+end
+function click() fire("ComponentLClickUp", { string = "lore_replay_button" }) end
+
+CampaignUI = {}
+function CampaignUI.TriggerCampaignScriptEvent(fcqi, str)
+  fire("UITrigger", { trigger = function() return str end, faction_cqi = function() return fcqi end })
+end
+"""
+
+CHECKS = r"""
+cm.first_tick()
+local function expect(cond, msg) if not cond then error(msg, 2) end end
+local function last() return shown[#shown] end
+
+-- regular unit, listed under a shared event
+show("CcoCampaignUnit", 101)
+expect(button() and button().state == "active", "button active for ogres_1")
+expect(button().x == 400 - 30 - 4, "button left of the pin toggle")
+click()
+expect(#shown == 1 and last().title == "ogres_event_title" and last().img == 1111, "ogres event shown")
+expect(last().x == 10 and last().y == 20, "located at the army's general")
+click()
+expect(#shown == 2, "replays again (unlimited)")
+
+-- unit with its own event
+show("CcoCampaignUnit", 102)
+click()
+expect(last().title == "ironguts_0_title", "ironguts event")
+
+-- unit without lore: greyed, click does nothing
+show("CcoCampaignUnit", 103)
+expect(button().state == "inactive", "inactive for unit without lore")
+expect(button().tooltip:find("no entry"), "tooltip says why")
+click()
+expect(#shown == 3, "no event for unit without lore")
+
+-- lord card (unit with a unit commander) -> agent lore
+show("CcoCampaignUnit", 100)
+expect(button().state == "active", "active for lord card")
+click()
+expect(last().title == "tyrant_event_title" and last().img == 2222, "lord shows agent event")
+
+-- hero shown as a character
+show("CcoCampaignCharacter", 43)
+click()
+expect(last().title == "firebelly_title" and last().x == 30, "hero event at the hero")
+
+show("CcoCampaignCharacter", 44)
+expect(button().state == "inactive", "inactive for hero without lore")
+
+-- nothing selected
+show(nil, nil)
+expect(button().state == "inactive", "inactive with nothing shown")
+
+-- a forged trigger for someone else's unit is refused on the model side
+local before = #shown
+CampaignUI.TriggerCampaignScriptEvent(7, "lore_replay:u:999")
+expect(#shown == before, "unknown unit refused")
+
+-- Lore mod missing
+unit_lore_lib = nil
+show("CcoCampaignUnit", 102)
+expect(button().state == "inactive" and button().tooltip:find("isn't enabled"), "inactive without Lore mod")
+return "ok"
+"""
+
+
+def main() -> int:
+    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(MOCK)
+    with open(SCRIPT, encoding="utf-8") as f:
+        lua.execute(f.read())
+    try:
+        print(lua.execute(CHECKS))
+    except Exception as e:  # lupa.LuaError
+        print("FAIL:", e)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

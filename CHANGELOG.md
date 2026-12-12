@@ -1,0 +1,14 @@
+# Changelog
+
+Release steps: run `tools/mock_test.py`, bump `version` in `pyproject.toml`, move the Unreleased notes
+under a new version heading, commit (`... (X.Y.Z)`), tag with `git tag -a vX.Y.Z -m "vX.Y.Z"`, then
+deploy with `tools/deploy.py` once the game is closed.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-12
+
+### Added
+- A book button in the unit information panel, next to the pin toggle. It replays the Lore mod's
+  lore event for the unit, lord or hero shown in the panel, as many times as you like. It's greyed
+  out, with a tooltip saying why, when the Lore mod has no entry for that unit or isn't enabled.
