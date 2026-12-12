@@ -8,6 +8,7 @@ deploy with `tools/deploy.py` once the game is closed.
 
 ### Added
 - Launcher thumbnail: an open tome inside a replay arrow.
+- The mod's MCT page shows its version ("Current Version").
 
 ### Fixed
 - The replay button now appears in the top-right of the unit information panel, next to the round

@@ -6,6 +6,14 @@ end
 local mod = get_mct():register_mod("lore_replay")
 mod:set_title("Lore Replay")
 mod:set_author("Kevin")
+
+-- Shown as "Current Version" on the mod's MCT page. tools/deploy.py stamps @VERSION@ from
+-- pyproject.toml; the number form (major*10000 + minor*100 + patch) is what MCT compares.
+local version = "@VERSION@"
+local major, minor, patch = version:match("^(%d+)%.(%d+)%.(%d+)")
+if mod.set_version then
+    mod:set_version(major and (major * 10000 + minor * 100 + patch) or 0, version)
+end
 mod:set_description(
     "Companion to the Lore mod: a book button in the unit information panel replays the Lore event "
         .. "for the unit, lord or hero shown there."
