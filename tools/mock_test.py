@@ -81,7 +81,7 @@ local nobody = char(44, "no_lore_hero", 1, 1)
 local thane = char(50, "thane", 70, 80, dwarfs)
 function faction:faction_leader() return tyrant end
 
-local all_units = {}
+all_units = {}
 local function unit(cqi, key, commander, owner, general)
   local u = obj{}
   all_units[cqi] = u
@@ -93,7 +93,8 @@ local function unit(cqi, key, commander, owner, general)
   function u:force_commander() return general or tyrant end
   return u
 end
-local units = { unit(100, "tyrant_unit", tyrant), unit(101, "ogres_1"), unit(102, "ironguts_0"), unit(103, "gnoblars") }
+make_unit = unit
+units = { unit(100, "tyrant_unit", tyrant), unit(101, "ogres_1"), unit(102, "ironguts_0"), unit(103, "gnoblars") }
 local function list(items)
   return { num_items = function() return #items end, item_at = function(_, i) return items[i + 1] end }
 end
@@ -161,8 +162,9 @@ function Uic:Address() return self end
 function Uic:SetCanResizeWidth() end
 function Uic:SetCanResizeHeight() end
 function Uic:Resize(w, h) self.w, self.h = w, h end
-function Uic:MoveTo(x, y) self.x, self.y = x, y end
-function Uic:GetContextObjectId(t) return self.ctx and self.ctx[t] end
+function Uic:MoveTo(x, y) self.x, self.y = x, y; self.dock_x = nil end
+-- like the game: *no value* (not nil) when the component has no such context
+function Uic:GetContextObjectId(t) if self.ctx and self.ctx[t] then return self.ctx[t] end end
 function Uic:ChildCount() return #self.kids end
 function Uic:Find(i) return self.kids[i + 1] end
 UIComponent = function(u) return u end
@@ -174,6 +176,8 @@ local tog = new("button_info_toggle", th); tog.x, tog.y = 400, 100
 info = new("unit_information", holder); info.x, info.y, info.w, info.h = 8, 435, 290, 592
 local ip = new("info_parent", info)
 info_panel = new("info_panel", ip); info_panel.x, info_panel.y, info_panel.w, info_panel.h = 8, 440, 290, 541
+local descr = new("descr_holder", info_panel)
+anchor = new("button_description_toggle", descr); anchor.x, anchor.y, anchor.w, anchor.h = 260, 483, 30, 30
 agent_details = new("agent_details", ip); agent_details.visible = false
 function core:get_ui_root() return root end
 function find_uicomponent(start, ...)
@@ -209,11 +213,22 @@ local function last() return shown[#shown] end
 show("CcoCampaignUnit", 101)
 expect(button() and button().state == "active", "button active for ogres_1")
 local bx, by = button():Position()
-expect(bx == 8 + 290 - 53 - 28 and by == 440 + 57 - 14, "placed left of the header button: " .. bx .. "," .. by)
-info_panel.h = 420 -- panel shrinks for another unit; the button stays put on the next poll
+expect(bx == 260 - 28 - 4 and by == 484, "placed left of the header button: " .. bx .. "," .. by)
+-- the game re-lays the panel out (button snaps back to its dock); next poll puts it back
+button().dock_x, button().dock_y = 0, 0
+info_panel.h = 420
 cm.poll()
 bx, by = button():Position()
-expect(bx == 217 and by == 483, "stays in place when the panel height changes")
+expect(bx == 228 and by == 484, "back in place after a relayout: " .. bx .. "," .. by)
+-- while the panel is hidden, positions are stale: don't touch the button
+info_panel.visible = false
+anchor.x = 9999
+cm.poll()
+bx = button():Position()
+expect(bx == 228, "not moved while the panel is hidden")
+info_panel.visible = true
+anchor.x = 260
+cm.poll()
 expect(find_uicomponent(info_panel, "lore_replay_button"), "button lives in info_panel (drawn over its background)")
 expect(button().prio == 101, "button raised above its parent")
 click()
@@ -239,6 +254,14 @@ show("CcoCampaignUnit", 100)
 expect(button().state == "active", "active for lord card")
 click()
 expect(last().title == "tyrant_event_title" and last().img == 2222, "lord shows agent event")
+
+-- hero card in an army: both a unit (no unit commander) and a character context -> character lore
+units[#units + 1] = make_unit(104, "firebelly_unit")
+show("CcoCampaignUnit", 104)
+info.ctx.CcoCampaignCharacter = "43"
+cm.poll()
+click()
+expect(last().title == "firebelly_title", "hero card with unit+character contexts uses the character")
 
 -- hero shown as a character
 show("CcoCampaignCharacter", 43)

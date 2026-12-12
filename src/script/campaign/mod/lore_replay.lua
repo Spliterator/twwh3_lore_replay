@@ -233,6 +233,17 @@ local function resolve(faction, kind, id)
     return { event = ev, lib = unit_lore_lib, culture = unit:faction():culture(), x = x, y = y, what = key }
 end
 
+-- A component's context object id of one type, or nil. GetContextObjectId returns *no value* (not
+-- nil) when the component has no such context, and tonumber() with no argument throws, which broke
+-- every refresh in game. Assigning to a local turns "no value" into nil.
+local function context_id(c, cco_type)
+    local id = c:GetContextObjectId(cco_type)
+    if id == nil or id == "" then
+        return nil
+    end
+    return id
+end
+
 ---------------------------------------------------------------------------
 -- diagnostics (debug log on): dump the real UI layout around the unit info panel
 ---------------------------------------------------------------------------
@@ -254,9 +265,9 @@ local dumps_left = 3
 local function describe_uic(c)
     local x, y = c:Position()
     local w, h = c:Dimensions()
-    local unit = c:GetContextObjectId("CcoCampaignUnit")
-    local char = c:GetContextObjectId("CcoCampaignCharacter")
-    local record = c:GetContextObjectId("CcoMainUnitRecord")
+    local unit = context_id(c, "CcoCampaignUnit")
+    local char = context_id(c, "CcoCampaignCharacter")
+    local record = context_id(c, "CcoMainUnitRecord")
     return string.format(
         "%s vis=%s/%s pos=%d,%d size=%dx%d prio=%s unit=%s char=%s record=%s",
         c:Id(),
@@ -347,19 +358,18 @@ local function panel_target(holder)
         holder,
     }
     for _, c in ipairs(candidates) do
-        local unit = tonumber(c:GetContextObjectId("CcoCampaignUnit"))
-        local char = tonumber(c:GetContextObjectId("CcoCampaignCharacter"))
-        local record = c:GetContextObjectId("CcoMainUnitRecord")
-        if record == "" then
-            record = nil
-        end
+        local unit = tonumber(context_id(c, "CcoCampaignUnit"))
+        local char = tonumber(context_id(c, "CcoCampaignCharacter"))
+        local record = context_id(c, "CcoMainUnitRecord")
         if unit and record and unit_record_key(unit) ~= record then
             unit = nil -- left over from another card: the record is what's shown
         end
-        if unit then
-            return "u", unit
-        elseif char then
+        -- Lord and hero cards carry both a unit and a character context; the character is the
+        -- one with lore (a hero's unit has no unit commander, so the unit route found nothing).
+        if char then
             return "c", char
+        elseif unit then
+            return "u", unit
         elseif record then
             return "r", record
         end
@@ -370,9 +380,9 @@ end
 local last_shown -- "kind:id" of the target the button was last set up for
 local current -- { kind, id } of the panel target while the button is active
 
--- Placement, measured in game at 2560x1440: the round stats/description button in the panel
--- header has its right edge 21 px in from the panel's right edge and its centre 57 px below the top
--- of info_panel. Ours sits just left of it.
+-- Fallback placement when the header button isn't found, measured in game at 2560x1440: the round
+-- stats/description button's right edge is 21 px in from the panel's right edge and its centre 57 px
+-- below the top of info_panel. Ours sits just left of it.
 local BUTTON_SIZE = 28
 local FROM_RIGHT = 21 + 26 + 6 -- vanilla button's inset + its width + gap
 local CENTRE_Y = 57
@@ -414,33 +424,32 @@ local function get_or_create_button(holder)
     return button
 end
 
--- Keep the button at its spot in the header. Docking points don't map the way the docs suggest
--- (point 3 put it bottom-centre), and the panel changes height per unit, so instead of predicting
--- we measure: compare where the button is with where it should be and shift its dock offset by the
--- difference. Converges on the next poll whatever the template's docking is.
-local dock_offsets = setmetatable({}, { __mode = "k" })
-
+-- Keep the button just left of the panel's round header button (button_description_toggle, the
+-- stats/description switch). The game re-lays the panel out for every unit (its height changes), and
+-- docking points don't map the way you'd expect, so each poll moves the button next to that anchor
+-- with an absolute MoveTo. Only while the panel is visible: a hidden panel's layout doesn't update,
+-- and correcting against stale positions once sent a button to 20294,-14792.
 local function place_button(button)
     local parent = UIComponent(button:Parent())
-    local px, py = parent:Position()
-    local pw = parent:Dimensions()
-    local bw, bh = button:Dimensions()
-    local tx, ty = px + pw - FROM_RIGHT - bw, py + CENTRE_Y - math.floor(bh / 2)
-    local bx, by = button:Position()
-    local dx, dy = tx - bx, ty - by
-    if math.abs(dx) <= 1 and math.abs(dy) <= 1 then
+    if not parent:Visible(true) then
         return
     end
-    local ox, oy
-    local ok = pcall(function()
-        ox, oy = button:GetDockOffset()
-    end)
-    if not ok or not ox then
-        local off = dock_offsets[button:Address()] or { 0, 0 }
-        ox, oy = off[1], off[2]
+    local bw, bh = button:Dimensions()
+    local tx, ty
+    local anchor = find_uicomponent(parent, "button_description_toggle")
+    if anchor and anchor:Visible(true) then
+        local ax, ay = anchor:Position()
+        local _, ah = anchor:Dimensions()
+        tx, ty = ax - bw - 4, ay + math.floor((ah - bh) / 2)
+    else
+        local px, py = parent:Position()
+        local pw = parent:Dimensions()
+        tx, ty = px + pw - FROM_RIGHT - bw, py + CENTRE_Y - math.floor(bh / 2)
     end
-    dock_offsets[button:Address()] = { ox + dx, oy + dy }
-    button:SetDockOffset(ox + dx, oy + dy)
+    local bx, by = button:Position()
+    if math.abs(tx - bx) > 1 or math.abs(ty - by) > 1 then
+        button:MoveTo(tx, ty)
+    end
 end
 
 local polls = 0

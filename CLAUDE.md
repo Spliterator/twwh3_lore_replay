@@ -28,6 +28,8 @@ unit/agent lore event only on first recruitment; this adds a button to replay it
   panel) keeps the last selected army unit's CcoCampaignUnit while showing e.g. an allied recruitment
   card. If a component has both a unit and a CcoMainUnitRecord that disagree, the record wins.
   (Assumption, not yet seen in a dump: pool cards carry CcoMainUnitRecord = unit key.)
+- Debug log: MCT also stores settings in the save, so editing mct_registry.lua is overwritten on load;
+  toggle it in the in-game MCT menu. Log: lore_replay_log.txt; dumps: lore_replay_ui_dump.txt (game folder).
 - Trigger payloads: `u:<cqi>`, `c:<cqi>`, `r:<unit key>`. Units of any faction (own faction searched
   first); agent lore uses the character's own culture. Resolve runs only when the target changes.
 
@@ -39,7 +41,10 @@ so the script does not gate on visibility. The round_small_button template docks
 under the panel's bottom-left corner), so the button uses SetDockingPoint(3) + SetDockOffset instead.
 Docked as a child of unit_information it vanished: it is drawn behind the background, which belongs to
 info_parent > info_panel (or agent_details for lone heroes). Now parented there and priority-raised.
-SetDockingPoint(3) put it bottom-centre, not top-right, so placement is now feedback: each poll compares
-Position() with the target and shifts the dock offset by the difference (panel height varies per unit).
+SetDockingPoint(3) put it bottom-centre, not top-right. A feedback loop on the dock offset then ran away
+(a hidden panel's positions don't update; one button reached 20294,-14792). Now each poll, while the
+parent is visible, MoveTo's the button left of `button_description_toggle` (the round header button,
+260,483 30x30 at 2560x1440). GetContextObjectId returns *no value* (not nil) when absent: wrap it
+(`context_id`) before tonumber. Lord/hero cards carry both unit and character contexts: character wins.
 MCT keeps debug_log=false from earlier sessions, so the DEFAULTS value is ignored once MCT has saved it.
 Verified 2026-12-12: clicking it replayed the Skeleton Warriors lore event. Top-right placement not yet seen.

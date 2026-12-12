@@ -16,6 +16,10 @@ deploy with `tools/deploy.py` once the game is closed.
   army (e.g. Varghulfs for a Gyrocopters card). It now replays the unit the panel is showing.
 - Units, lords and heroes of other factions (allies, enemies) can be replayed too; lords and heroes
   use their own culture's lore.
+- Hero cards in an army (e.g. a Lahmian Vampire) now replay the hero's lore instead of saying there's
+  no entry.
+- The button no longer wanders off when you click between units: it's placed next to the panel's
+  round header button every time the panel is redrawn.
 
 ## [0.1.0] - 2026-12-12
 
