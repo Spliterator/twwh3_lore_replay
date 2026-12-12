@@ -32,18 +32,16 @@ unit/agent lore event only on first recruitment; this adds a button to replay it
 - Trigger payloads: `u:<cqi>`, `c:<cqi>`, `r:<unit key>`. Units of any faction (own faction searched
   first); agent lore uses the character's own culture. Resolve runs only when the target changes.
 
+## UI findings (2560x1440, dumps of 2026-12-12)
+- Visible panel: hud_campaign > unit_info_panel_adopter > unit_information_parent >
+  unit_info_panel_holder_parent > unit_info_panel_holder > unit_information > info_parent > info_panel
+  (agent_details for lone heroes). The button must be a child of info_panel/agent_details: as a child of
+  unit_information it's drawn behind the background.
+- Placement: each poll, while the parent is visible, MoveTo's the button left of `button_description_toggle`
+  (the round header button, 260,483 30x30). Don't use SetDockingPoint(3) (it landed bottom-centre) or
+  correct positions while hidden (they're stale; one button ran off to 20294,-14792).
+- GetContextObjectId returns *no value* (not nil) when absent: go through `context_id` before tonumber.
+
 ## In-game status
-Layout (dump 2026-12-12): visible panel is hud_campaign > unit_info_panel_adopter > unit_information_parent >
-unit_info_panel_holder_parent > unit_info_panel_holder > unit_information; the CcoCampaignUnit id sits on
-unit_information. Its button_holder (vanilla pin) is hidden, and Visible(true) returned false for everything,
-so the script does not gate on visibility. The round_small_button template docks bottom-left (MoveTo left it
-under the panel's bottom-left corner), so the button uses SetDockingPoint(3) + SetDockOffset instead.
-Docked as a child of unit_information it vanished: it is drawn behind the background, which belongs to
-info_parent > info_panel (or agent_details for lone heroes). Now parented there and priority-raised.
-SetDockingPoint(3) put it bottom-centre, not top-right. A feedback loop on the dock offset then ran away
-(a hidden panel's positions don't update; one button reached 20294,-14792). Now each poll, while the
-parent is visible, MoveTo's the button left of `button_description_toggle` (the round header button,
-260,483 30x30 at 2560x1440). GetContextObjectId returns *no value* (not nil) when absent: wrap it
-(`context_id`) before tonumber. Lord/hero cards carry both unit and character contexts: character wins.
-MCT keeps debug_log=false from earlier sessions, so the DEFAULTS value is ignored once MCT has saved it.
-Verified 2026-12-12: clicking it replayed the Skeleton Warriors lore event. Top-right placement not yet seen.
+Verified 2026-12-12 (0.1.1): placement, own units, enemy units, an allied/foreign hero, and an allied
+recruitment card (Longbeards). Not tried: multiplayer, other resolutions or UI scales.
