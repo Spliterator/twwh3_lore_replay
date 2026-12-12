@@ -14,6 +14,8 @@ SCRIPT = os.path.join(ROOT, "src", "script", "campaign", "mod", "lore_replay.lua
 
 MOCK = r"""
 out = function(s) end
+get_mct = function() return { get_mod_by_key = function() return { get_option_by_key = function(_, k)
+  return { get_finalized_setting = function() return k == "debug_log" end } end } end } end
 dump_text = {}
 io.open = function(path)
   if path ~= "lore_replay_ui_dump.txt" then return nil end
@@ -114,7 +116,10 @@ function Uic:SetTooltipText(t) self.tooltip = t end
 function Uic:SetVisible(v) self.visible = v end
 function Uic:Visible() return self.visible end
 function Uic:Position() return self.x, self.y end
-function Uic:Dimensions() return 30, 30 end
+function Uic:Dimensions() return self.w or 30, self.h or 30 end
+function Uic:SetCanResizeWidth() end
+function Uic:SetCanResizeHeight() end
+function Uic:Resize(w, h) self.w, self.h = w, h end
 function Uic:MoveTo(x, y) self.x, self.y = x, y end
 function Uic:GetContextObjectId(t) return self.ctx and self.ctx[t] end
 function Uic:ChildCount() return #self.kids end
@@ -125,7 +130,7 @@ holder = new("unit_info_panel_holder", root)
 local bh = new("button_holder", holder)
 local th = new("info_toggle_holder", bh)
 local tog = new("button_info_toggle", th); tog.x, tog.y = 400, 100
-info = new("unit_information", holder)
+info = new("unit_information", holder); info.x, info.y, info.w, info.h = 8, 435, 290, 592
 function core:get_ui_root() return root end
 function find_uicomponent(start, ...)
   local cur = start
@@ -159,7 +164,8 @@ local function last() return shown[#shown] end
 -- regular unit, listed under a shared event
 show("CcoCampaignUnit", 101)
 expect(button() and button().state == "active", "button active for ogres_1")
-expect(button().x == 400 - 30 - 4, "button left of the pin toggle")
+expect(button().x == 8 + 290 - 53 - 28 and button().y == 435 + 62 - 14, "button left of the header button")
+expect(find_uicomponent(info, "lore_replay_button"), "button lives in the visible panel")
 click()
 expect(#shown == 1 and last().title == "ogres_event_title" and last().img == 1111, "ogres event shown")
 expect(last().x == 10 and last().y == 20, "located at the army's general")
@@ -204,7 +210,7 @@ expect(#shown == before, "unknown unit refused")
 -- the UI dump ran when the panel first showed and lists the button
 local dump = table.concat(dump_text)
 expect(dump:find("unit info panel visible"), "dump written")
-expect(dump:find("root > unit_info_panel_holder > button_holder > lore_replay_button"), "dump lists the button path")
+expect(dump:find("root > unit_info_panel_holder > unit_information > lore_replay_button"), "dump lists the button path")
 expect(dump:find("unit=101"), "dump shows context ids")
 
 -- Lore mod missing

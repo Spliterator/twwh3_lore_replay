@@ -24,5 +24,7 @@ unit/agent lore event only on first recruitment; this adds a button to replay it
   the model side re-resolves and only accepts the triggering faction's own units/characters.
 
 ## In-game status
-Not yet verified in-game (as of 0.1.0). Unknowns: whether the context ids sit on those components,
-and that the panel stays up while moving to the button (may need the pin toggle on).
+Layout (dump 2026-12-12): visible panel is hud_campaign > unit_info_panel_adopter > unit_information_parent >
+unit_info_panel_holder_parent > unit_info_panel_holder > unit_information; the CcoCampaignUnit id sits on
+unit_information. Its button_holder (vanilla pin) is hidden, and Visible(true) returned false for everything,
+so the script does not gate on visibility. Button placement is a measured offset from the header button.

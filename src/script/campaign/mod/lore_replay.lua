@@ -211,7 +211,7 @@ local function resolve(faction, kind, cqi)
 end
 
 ---------------------------------------------------------------------------
--- diagnostics: dump the real UI layout around the unit info panel
+-- diagnostics (debug log on): dump the real UI layout around the unit info panel
 ---------------------------------------------------------------------------
 
 local DUMP_PATH = "lore_replay_ui_dump.txt"
@@ -256,7 +256,7 @@ local function walk(c, path, depth, visit)
 end
 
 local function dump_ui(reason)
-    if dumps_left <= 0 then
+    if dumps_left <= 0 or not read_setting("debug_log") then
         return
     end
     dumps_left = dumps_left - 1
@@ -269,7 +269,7 @@ local function dump_ui(reason)
     walk(core:get_ui_root(), "root", 0, function(c, path)
         if DUMP_IDS[c:Id()] then
             f:write(path, "\n    ", describe_uic(c), "\n")
-            if c:Id() == "unit_information" and c:Visible(true) and not subtree_root then
+            if c:Id() == "unit_information" and c:Visible() and not subtree_root then
                 subtree_root = c
             end
         end
@@ -331,24 +331,32 @@ end
 local last_shown -- "kind:cqi:event", to skip redundant SetState/tooltip calls
 local current -- { kind, cqi } of the panel target while the button is active
 
+-- Placement inside the visible panel (unit_information), measured in game at 2560x1440: the
+-- round stats/description button in the header has its right edge 21 px in from the panel's
+-- right edge and its centre 62 px below the panel's top. Ours sits just left of it.
+local BUTTON_SIZE = 28
+local FROM_RIGHT = 21 + 26 + 6 -- vanilla button's inset + its width + gap
+local CENTRE_Y = 62
+
 local function get_or_create_button(holder)
-    local parent = find_uicomponent(holder, "button_holder") or holder
+    -- unit_information is what's on screen; its button_holder (with the vanilla pin) is hidden.
+    local parent = find_uicomponent(holder, "unit_information") or holder
     local button = find_uicomponent(parent, BUTTON_ID)
     if button then
         return button
     end
     button = UIComponent(parent:CreateComponent(BUTTON_ID, "ui/templates/round_small_button"))
     button:SetImagePath(ICON)
-    -- Sit just left of the vanilla pin toggle.
-    local anchor = find_uicomponent(parent, "info_toggle_holder", "button_info_toggle")
-        or find_uicomponent(parent, "info_toggle_holder")
-    if anchor then
-        local ax, ay = anchor:Position()
-        local _, ah = anchor:Dimensions()
-        local bw, bh = button:Dimensions()
-        button:MoveTo(ax - bw - 4, ay + math.floor((ah - bh) / 2))
-    end
-    log("created button under %s", parent:Id())
+    pcall(function()
+        button:SetCanResizeWidth(true)
+        button:SetCanResizeHeight(true)
+        button:Resize(BUTTON_SIZE, BUTTON_SIZE)
+    end)
+    local px, py = parent:Position()
+    local pw = parent:Dimensions()
+    local bw, bh = button:Dimensions()
+    button:MoveTo(px + pw - FROM_RIGHT - bw, py + CENTRE_Y - math.floor(bh / 2))
+    log("created button under %s at %d,%d", parent:Id(), button:Position())
     last_shown = nil
     return button
 end
@@ -361,8 +369,10 @@ local function refresh()
     if polls == 20 then
         safe_dump("5 s after start") -- whether the holder exists at all, and where
     end
+    -- No visibility check: the holder reports itself hidden even while the panel shows.
+    -- The button is a child of the panel, so it shows and hides with it.
     local holder = panel_holder()
-    if not holder or not holder:Visible(true) then
+    if not holder then
         return
     end
     local button = get_or_create_button(holder)
