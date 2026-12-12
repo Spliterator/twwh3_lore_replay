@@ -125,7 +125,7 @@ end
 -- model lookups
 ---------------------------------------------------------------------------
 
-local function find_unit(faction, cqi)
+local function find_unit_in(faction, cqi)
     local forces = faction:military_force_list()
     for i = 0, forces:num_items() - 1 do
         local units = forces:item_at(i):unit_list()
@@ -139,28 +139,66 @@ local function find_unit(faction, cqi)
     return nil
 end
 
+-- Own faction first (cheap, the common case), then everyone else: allies, enemies, rebels.
+local function find_unit(own_faction, cqi)
+    local u = find_unit_in(own_faction, cqi)
+    if u then
+        return u
+    end
+    local factions = cm:model():world():faction_list()
+    for i = 0, factions:num_items() - 1 do
+        local f = factions:item_at(i)
+        if f:name() ~= own_faction:name() then
+            u = find_unit_in(f, cqi)
+            if u then
+                return u
+            end
+        end
+    end
+    return nil
+end
+
 local function valid(obj)
     return obj and not obj:is_null_interface()
 end
 
--- What the panel target resolves to: { event, lib, culture, x, y, name } or nil, reason.
--- kind is "u" (CcoCampaignUnit cqi) or "c" (CcoCampaignCharacter cqi).
-local function resolve(faction, kind, cqi)
+local function position_of(obj)
+    if valid(obj) then
+        return obj:logical_position_x(), obj:logical_position_y()
+    end
+    return 0, 0
+end
+
+-- What a panel target resolves to: { event, lib, culture, x, y, what } or nil, reason.
+-- faction is the faction asking (the event is shown to it). kind/id is one of
+--   "u", cqi       a unit on the map (CcoCampaignUnit), any faction
+--   "c", cqi       a character (CcoCampaignCharacter), any faction
+--   "r", unit key  a unit type, e.g. a recruitment or allied recruitment card (CcoMainUnitRecord)
+local function resolve(faction, kind, id)
     if not lore_mod_loaded() then
         return nil, "The Lore mod isn't enabled."
     end
-    local culture = faction:culture()
+    local leader = faction:has_faction_leader() and faction:faction_leader() or nil
+
+    if kind == "r" then
+        local ev = unit_event(id)
+        if not ev then
+            return nil, "The Lore mod has no entry for this unit."
+        end
+        local x, y = position_of(leader)
+        return { event = ev, lib = unit_lore_lib, culture = faction:culture(), x = x, y = y, what = id }
+    end
 
     local character, unit
     if kind == "c" then
-        character = cm:get_character_by_cqi(cqi)
+        character = cm:get_character_by_cqi(id)
         if not valid(character) then
             return nil, "Character not found."
         end
     else
-        unit = find_unit(faction, cqi)
+        unit = find_unit(faction, id)
         if not unit then
-            return nil, "Only works on your own units."
+            return nil, "Unit not found."
         end
         if unit:has_unit_commander() then
             character = unit:unit_commander()
@@ -168,20 +206,14 @@ local function resolve(faction, kind, cqi)
     end
 
     if valid(character) then
-        if character:faction():name() ~= faction:name() then
-            return nil, "Only works on your own characters."
-        end
+        -- Agent lore is listed per culture: use the character's own culture, so allied and
+        -- enemy lords and heroes find their entries too.
+        local culture = character:faction():culture()
         local subtype = character:character_subtype_key()
         local ev = agent_event(culture, subtype)
         if ev then
-            return {
-                event = ev,
-                lib = agent_lore_lib,
-                culture = culture,
-                x = character:logical_position_x(),
-                y = character:logical_position_y(),
-                what = subtype,
-            }
+            local x, y = position_of(character)
+            return { event = ev, lib = agent_lore_lib, culture = culture, x = x, y = y, what = subtype }
         end
         if not unit then
             return nil, "The Lore mod has no entry for this character."
@@ -195,19 +227,10 @@ local function resolve(faction, kind, cqi)
     end
     local pos = unit:force_commander()
     if not valid(pos) then
-        pos = character
+        pos = valid(character) and character or leader
     end
-    if not valid(pos) then
-        pos = faction:has_faction_leader() and faction:faction_leader() or nil
-    end
-    return {
-        event = ev,
-        lib = unit_lore_lib,
-        culture = culture,
-        x = valid(pos) and pos:logical_position_x() or 0,
-        y = valid(pos) and pos:logical_position_y() or 0,
-        what = key,
-    }
+    local x, y = position_of(pos)
+    return { event = ev, lib = unit_lore_lib, culture = unit:faction():culture(), x = x, y = y, what = key }
 end
 
 ---------------------------------------------------------------------------
@@ -233,8 +256,9 @@ local function describe_uic(c)
     local w, h = c:Dimensions()
     local unit = c:GetContextObjectId("CcoCampaignUnit")
     local char = c:GetContextObjectId("CcoCampaignCharacter")
+    local record = c:GetContextObjectId("CcoMainUnitRecord")
     return string.format(
-        "%s vis=%s/%s pos=%d,%d size=%dx%d prio=%s unit=%s char=%s",
+        "%s vis=%s/%s pos=%d,%d size=%dx%d prio=%s unit=%s char=%s record=%s",
         c:Id(),
         tostring(c:Visible()),
         tostring(c:Visible(true)),
@@ -244,7 +268,8 @@ local function describe_uic(c)
         h,
         tostring(c.Priority and c:Priority()),
         tostring(unit),
-        tostring(char)
+        tostring(char),
+        tostring(record)
     )
 end
 
@@ -301,36 +326,49 @@ local function panel_holder()
     return find_uicomponent(core:get_ui_root(), "unit_info_panel_holder")
 end
 
--- The unit or character the unit info panel is showing: kind ("u"/"c"), cqi.
+-- The unit key behind a CcoCampaignUnit id, read from the UI context (works for any faction).
+local function unit_record_key(cqi)
+    local ok, key = pcall(function()
+        return cco("CcoCampaignUnit", cqi):Call("UnitRecordContext.Key")
+    end)
+    return ok and type(key) == "string" and key or nil
+end
+
+-- What the unit info panel is showing: kind, id (see resolve). Components are checked from the most
+-- specific to the holder, because the holder (and sometimes the panel) keeps the context of the
+-- last selected army unit while the panel shows something else, e.g. an allied recruitment card.
+-- That stale unit context was why replaying a Gyrocopters card showed the Varghulfs event.
 local function panel_target(holder)
     local candidates = {
-        holder,
         find_uicomponent(holder, "unit_information"),
         find_uicomponent(holder, "info_panel"),
         find_uicomponent(holder, "agent_details"),
         find_uicomponent(holder, "agent_panel"),
+        holder,
     }
     for _, c in ipairs(candidates) do
-        if c then
-            local id = tonumber(c:GetContextObjectId("CcoCampaignUnit"))
-            if id then
-                return "u", id
-            end
+        local unit = tonumber(c:GetContextObjectId("CcoCampaignUnit"))
+        local char = tonumber(c:GetContextObjectId("CcoCampaignCharacter"))
+        local record = c:GetContextObjectId("CcoMainUnitRecord")
+        if record == "" then
+            record = nil
         end
-    end
-    for _, c in ipairs(candidates) do
-        if c then
-            local id = tonumber(c:GetContextObjectId("CcoCampaignCharacter"))
-            if id then
-                return "c", id
-            end
+        if unit and record and unit_record_key(unit) ~= record then
+            unit = nil -- left over from another card: the record is what's shown
+        end
+        if unit then
+            return "u", unit
+        elseif char then
+            return "c", char
+        elseif record then
+            return "r", record
         end
     end
     return nil
 end
 
-local last_shown -- "kind:cqi:event", to skip redundant SetState/tooltip calls
-local current -- { kind, cqi } of the panel target while the button is active
+local last_shown -- "kind:id" of the target the button was last set up for
+local current -- { kind, id } of the panel target while the button is active
 
 -- Placement, measured in game at 2560x1440: the round stats/description button in the panel
 -- header has its right edge 21 px in from the panel's right edge and its centre 57 px below the top
@@ -433,26 +471,28 @@ local function refresh()
             safe_dump("unit info panel visible")
         end, 0.5)
     end
-    local kind, cqi = panel_target(holder)
-    local faction = cm:get_local_faction(true)
-    local info, reason
-    if not kind then
-        reason = "Select one of your units, lords or heroes."
-    elseif not valid(faction) then
-        reason = "No local faction."
-    else
-        info, reason = resolve(faction, kind, cqi)
-    end
-
-    local key = tostring(kind) .. ":" .. tostring(cqi) .. ":" .. tostring(info and info.event or reason)
+    local kind, id = panel_target(holder)
+    -- Resolving can scan every faction's armies, so only do it when the target changes.
+    local key = tostring(kind) .. ":" .. tostring(id)
     if key == last_shown then
         return
     end
     last_shown = key
+    local faction = cm:get_local_faction(true)
+    local info, reason
+    if not kind then
+        reason = "Select a unit, lord or hero."
+    elseif not valid(faction) then
+        reason = "No local faction."
+    else
+        info, reason = resolve(faction, kind, id)
+    end
+    log("panel shows %s -> %s", key, tostring(info and info.event or reason))
+    safe_dump("panel shows " .. key)
 
     local tt = "[[col:yellow]]Replay lore[[/col]]\nShow the Lore event for this unit again."
     if info then
-        current = { kind = kind, cqi = cqi }
+        current = { kind = kind, id = id }
         button:SetVisible(true)
         button:SetState("active")
         button:SetTooltipText(tt, true)
@@ -469,9 +509,11 @@ end
 ---------------------------------------------------------------------------
 
 local function on_trigger(context)
-    local kind, cqi = string.match(string.sub(context:trigger(), #TRIGGER_PREFIX + 1), "^(%a):(%d+)$")
-    cqi = tonumber(cqi)
-    if not kind or not cqi then
+    local kind, id = string.match(string.sub(context:trigger(), #TRIGGER_PREFIX + 1), "^([ucr]):(.+)$")
+    if kind == "u" or kind == "c" then
+        id = tonumber(id)
+    end
+    if not kind or not id then
         log("bad trigger %s", context:trigger())
         return
     end
@@ -488,12 +530,12 @@ local function on_trigger(context)
         log("trigger from unknown faction %s", tostring(context:faction_cqi()))
         return
     end
-    local info, reason = resolve(faction, kind, cqi)
+    local info, reason = resolve(faction, kind, id)
     if not info then
-        log("replay refused for %s %s: %s", kind, tostring(cqi), tostring(reason))
+        log("replay refused for %s %s: %s", kind, tostring(id), tostring(reason))
         return
     end
-    log("replaying %s for %s (%s %s)", info.event, info.what, kind, tostring(cqi))
+    log("replaying %s for %s (%s %s)", info.event, info.what, kind, tostring(id))
     cm:show_message_event_located(
         faction:name(),
         info.event .. "_title",
@@ -523,10 +565,10 @@ local function init()
             return
         end
         local faction = cm:get_local_faction(true)
-        log("clicked: %s %s", current.kind, tostring(current.cqi))
+        log("clicked: %s %s", current.kind, tostring(current.id))
         CampaignUI.TriggerCampaignScriptEvent(
             faction:command_queue_index(),
-            TRIGGER_PREFIX .. current.kind .. ":" .. tostring(current.cqi)
+            TRIGGER_PREFIX .. current.kind .. ":" .. tostring(current.id)
         )
     end, true)
 

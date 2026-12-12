@@ -40,10 +40,12 @@ unit_lore_lib = {}
 function unit_lore_lib.get_lore() return {
   ogres_event = { "ogres_0", "ogres_1" },
   ironguts_0 = { "ironguts_0" },
+  gyro_event = { "gyrocopter_0" },
 } end
 function unit_lore_lib.get_image_from_culture(c) return 1111 end
 agent_lore_lib = {}
 function agent_lore_lib.get_lore_from_culture(c)
+  if c == "dwf_culture" then return { thane_event = { "thane" } } end
   assert(c == "ogr_culture")
   return { tyrant_event = { "tyrant", "tyrant_camp" }, firebelly = { "firebelly" } }
 end
@@ -57,11 +59,18 @@ function faction:culture() return "ogr_culture" end
 function faction:command_queue_index() return 7 end
 function faction:has_faction_leader() return true end
 
-local function char(cqi, subtype, x, y)
+-- a second faction (allied/enemy dwarfs)
+dwarfs = obj{}
+function dwarfs:name() return "dwf_faction" end
+function dwarfs:culture() return "dwf_culture" end
+function dwarfs:command_queue_index() return 8 end
+function dwarfs:has_faction_leader() return false end
+
+local function char(cqi, subtype, x, y, owner)
   local c = obj{}
   function c:command_queue_index() return cqi end
   function c:character_subtype_key() return subtype end
-  function c:faction() return faction end
+  function c:faction() return owner or faction end
   function c:logical_position_x() return x end
   function c:logical_position_y() return y end
   return c
@@ -69,15 +78,19 @@ end
 local tyrant = char(42, "tyrant", 10, 20)
 local firebelly = char(43, "firebelly", 30, 40)
 local nobody = char(44, "no_lore_hero", 1, 1)
+local thane = char(50, "thane", 70, 80, dwarfs)
 function faction:faction_leader() return tyrant end
 
-local function unit(cqi, key, commander)
+local all_units = {}
+local function unit(cqi, key, commander, owner, general)
   local u = obj{}
+  all_units[cqi] = u
+  function u:faction() return owner or faction end
   function u:command_queue_index() return cqi end
   function u:unit_key() return key end
   function u:has_unit_commander() return commander ~= nil end
   function u:unit_commander() return commander end
-  function u:force_commander() return tyrant end
+  function u:force_commander() return general or tyrant end
   return u
 end
 local units = { unit(100, "tyrant_unit", tyrant), unit(101, "ogres_1"), unit(102, "ironguts_0"), unit(103, "gnoblars") }
@@ -86,6 +99,16 @@ local function list(items)
 end
 local force = { unit_list = function() return list(units) end }
 function faction:military_force_list() return list({ force }) end
+local dwarf_units = { unit(200, "gyrocopter_0", nil, dwarfs, thane), unit(201, "thane_unit", thane, dwarfs, thane) }
+function dwarfs:military_force_list() return list({ { unit_list = function() return list(dwarf_units) end } }) end
+cco = function(typ, id)
+  assert(typ == "CcoCampaignUnit")
+  return { Call = function(_, expr)
+    assert(expr == "UnitRecordContext.Key")
+    local u = all_units[tonumber(id)]
+    return u and u:unit_key()
+  end }
+end
 
 shown = {}
 cm = {}
@@ -94,9 +117,9 @@ function cm:repeat_real_callback(f) self.poll = f end
 function cm:callback(f) f() end
 function cm:get_local_faction() return faction end
 function cm:get_character_by_cqi(c)
-  for _, ch in ipairs({ tyrant, firebelly, nobody }) do if ch:command_queue_index() == c then return ch end end
+  for _, ch in ipairs({ tyrant, firebelly, nobody, thane }) do if ch:command_queue_index() == c then return ch end end
 end
-function cm:model() return { world = function() return { faction_list = function() return list({ faction }) end } end } end
+function cm:model() return { world = function() return { faction_list = function() return list({ faction, dwarfs }) end } end } end
 function cm:show_message_event_located(f, t, s, d, x, y, p, img)
   table.insert(shown, { faction = f, title = t, x = x, y = y, img = img })
 end
@@ -229,7 +252,29 @@ expect(button().state == "inactive", "inactive for hero without lore")
 show(nil, nil)
 expect(button().state == "inactive", "inactive with nothing shown")
 
--- a forged trigger for someone else's unit is refused on the model side
+-- allied recruitment card: the panel shows a unit type while the holder (and the panel) still
+-- carry the last selected army unit. Must replay the card's unit, not the stale one.
+holder.ctx = { CcoCampaignUnit = "101" }
+info.ctx = { CcoCampaignUnit = "101", CcoMainUnitRecord = "gyrocopter_0" }
+cm.poll()
+expect(button().state == "active", "active for allied recruitment card")
+click()
+expect(last().title == "gyro_event_title", "replays the card's unit, not the stale one: " .. tostring(last().title))
+holder.ctx = nil
+
+-- a card with only a unit type (recruitment pool), no lore
+show("CcoMainUnitRecord", "some_unit_without_lore")
+expect(button().state == "inactive", "inactive for unit type without lore")
+
+-- enemy unit on the map, and an enemy lord (agent lore of *their* culture)
+show("CcoCampaignUnit", 200)
+click()
+expect(last().title == "gyro_event_title" and last().x == 70, "enemy unit, located at their general")
+show("CcoCampaignUnit", 201)
+click()
+expect(last().title == "thane_event_title", "enemy lord uses their culture's agent lore")
+
+-- a forged trigger for a unit that doesn't exist is refused on the model side
 local before = #shown
 CampaignUI.TriggerCampaignScriptEvent(7, "lore_replay:u:999")
 expect(#shown == before, "unknown unit refused")

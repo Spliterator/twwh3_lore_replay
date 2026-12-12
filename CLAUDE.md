@@ -23,6 +23,14 @@ unit/agent lore event only on first recruitment; this adds a button to replay it
 - Click -> `CampaignUI.TriggerCampaignScriptEvent` -> `UITrigger` `lore_replay:u:<cqi>` / `lore_replay:c:<cqi>`;
   the model side re-resolves and only accepts the triggering faction's own units/characters.
 
+## Targets
+- Panel contexts are read from unit_information first, the holder last: the holder (and sometimes the
+  panel) keeps the last selected army unit's CcoCampaignUnit while showing e.g. an allied recruitment
+  card. If a component has both a unit and a CcoMainUnitRecord that disagree, the record wins.
+  (Assumption, not yet seen in a dump: pool cards carry CcoMainUnitRecord = unit key.)
+- Trigger payloads: `u:<cqi>`, `c:<cqi>`, `r:<unit key>`. Units of any faction (own faction searched
+  first); agent lore uses the character's own culture. Resolve runs only when the target changes.
+
 ## In-game status
 Layout (dump 2026-12-12): visible panel is hud_campaign > unit_info_panel_adopter > unit_information_parent >
 unit_info_panel_holder_parent > unit_info_panel_holder > unit_information; the CcoCampaignUnit id sits on

@@ -12,6 +12,10 @@ deploy with `tools/deploy.py` once the game is closed.
 ### Fixed
 - The replay button now appears in the top-right of the unit information panel, next to the round
   header button. Before, it was hidden, and then sat under the panel's bottom-left corner.
+- Replaying from an allied recruitment card showed the lore of the last unit you'd selected in your
+  army (e.g. Varghulfs for a Gyrocopters card). It now replays the unit the panel is showing.
+- Units, lords and heroes of other factions (allies, enemies) can be replayed too; lords and heroes
+  use their own culture's lore.
 
 ## [0.1.0] - 2026-12-12
 
