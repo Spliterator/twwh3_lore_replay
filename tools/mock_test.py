@@ -104,23 +104,37 @@ end
 -- UI ---------------------------------------------------------------------------
 local Uic = {}; Uic.__index = Uic
 local function new(id, parent)
-  local u = setmetatable({ id = id, kids = {}, state = "active", visible = true, x = 0, y = 0 }, Uic)
+  local u = setmetatable({ id = id, kids = {}, parent = parent, state = "active", visible = true, x = 0, y = 0 }, Uic)
   if parent then table.insert(parent.kids, u) end
   return u
 end
 function Uic:Id() return self.id end
-function Uic:CreateComponent(id) return new(id, self) end
+function Uic:CreateComponent(id)
+  local u = new(id, self)
+  u.dock_x, u.dock_y = 5, 3 -- templates come docked (bottom-centre here) with some offset
+  return u
+end
 function Uic:SetImagePath(p) self.image = p end
 function Uic:SetState(s) self.state = s end
 function Uic:SetTooltipText(t) self.tooltip = t end
 function Uic:SetVisible(v) self.visible = v end
 function Uic:Visible() return self.visible end
-function Uic:Position() return self.x, self.y end
+function Uic:Position()
+  if self.dock_x then -- behave like the game: anchored bottom-centre of the parent
+    local p = self.parent
+    local w, h = self:Dimensions()
+    return p.x + p.w / 2 - w / 2 + self.dock_x, p.y + p.h + self.dock_y
+  end
+  return self.x, self.y
+end
 function Uic:Priority() return 100 end
 function Uic:PropagatePriority(p) self.prio = p end
 function Uic:Dimensions() return self.w or 30, self.h or 30 end
 function Uic:SetDockingPoint(d) self.dock = d end
 function Uic:SetDockOffset(x, y) self.dock_x, self.dock_y = x, y end
+function Uic:Parent() return self.parent end
+function Uic:GetDockOffset() return self.dock_x, self.dock_y end
+function Uic:Address() return self end
 function Uic:SetCanResizeWidth() end
 function Uic:SetCanResizeHeight() end
 function Uic:Resize(w, h) self.w, self.h = w, h end
@@ -136,7 +150,7 @@ local th = new("info_toggle_holder", bh)
 local tog = new("button_info_toggle", th); tog.x, tog.y = 400, 100
 info = new("unit_information", holder); info.x, info.y, info.w, info.h = 8, 435, 290, 592
 local ip = new("info_parent", info)
-info_panel = new("info_panel", ip)
+info_panel = new("info_panel", ip); info_panel.x, info_panel.y, info_panel.w, info_panel.h = 8, 440, 290, 541
 agent_details = new("agent_details", ip); agent_details.visible = false
 function core:get_ui_root() return root end
 function find_uicomponent(start, ...)
@@ -171,7 +185,12 @@ local function last() return shown[#shown] end
 -- regular unit, listed under a shared event
 show("CcoCampaignUnit", 101)
 expect(button() and button().state == "active", "button active for ogres_1")
-expect(button().dock == 3 and button().dock_x == -53 and button().dock_y == 57 - 14, "docked top-right, left of the header button")
+local bx, by = button():Position()
+expect(bx == 8 + 290 - 53 - 28 and by == 440 + 57 - 14, "placed left of the header button: " .. bx .. "," .. by)
+info_panel.h = 420 -- panel shrinks for another unit; the button stays put on the next poll
+cm.poll()
+bx, by = button():Position()
+expect(bx == 217 and by == 483, "stays in place when the panel height changes")
 expect(find_uicomponent(info_panel, "lore_replay_button"), "button lives in info_panel (drawn over its background)")
 expect(button().prio == 101, "button raised above its parent")
 click()

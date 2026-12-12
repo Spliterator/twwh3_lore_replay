@@ -25,7 +25,7 @@ local POLL_MS = 250
 local FALLBACK_IMAGE = 6763
 
 local DEFAULTS = {
-    debug_log = true, -- TEMP for the placement test build; set back to false before release
+    debug_log = false,
 }
 
 ---------------------------------------------------------------------------
@@ -368,25 +368,41 @@ local function get_or_create_button(holder)
         button:SetCanResizeHeight(true)
         button:Resize(BUTTON_SIZE, BUTTON_SIZE)
     end)
-    -- The template docks to the parent's bottom-left, so dock to the top-right instead and offset
-    -- from there; that also follows the panel around.
-    local _, bh = button:Dimensions()
-    local docked = pcall(function()
-        button:SetDockingPoint(3) -- top right
-        button:SetDockOffset(-FROM_RIGHT, CENTRE_Y - math.floor(bh / 2))
-    end)
-    if not docked then
-        local px, py = parent:Position()
-        local pw = parent:Dimensions()
-        local bw = button:Dimensions()
-        button:MoveTo(px + pw - FROM_RIGHT - bw, py + CENTRE_Y - math.floor(bh / 2))
-    end
+    log("created button under %s", parent:Id())
     pcall(function()
         button:PropagatePriority(parent:Priority() + 1)
     end)
-    log("created button under %s (docked %s)", parent:Id(), tostring(docked))
     last_shown = nil
     return button
+end
+
+-- Keep the button at its spot in the header. Docking points don't map the way the docs suggest
+-- (point 3 put it bottom-centre), and the panel changes height per unit, so instead of predicting
+-- we measure: compare where the button is with where it should be and shift its dock offset by the
+-- difference. Converges on the next poll whatever the template's docking is.
+local dock_offsets = setmetatable({}, { __mode = "k" })
+
+local function place_button(button)
+    local parent = UIComponent(button:Parent())
+    local px, py = parent:Position()
+    local pw = parent:Dimensions()
+    local bw, bh = button:Dimensions()
+    local tx, ty = px + pw - FROM_RIGHT - bw, py + CENTRE_Y - math.floor(bh / 2)
+    local bx, by = button:Position()
+    local dx, dy = tx - bx, ty - by
+    if math.abs(dx) <= 1 and math.abs(dy) <= 1 then
+        return
+    end
+    local ox, oy
+    local ok = pcall(function()
+        ox, oy = button:GetDockOffset()
+    end)
+    if not ok or not ox then
+        local off = dock_offsets[button:Address()] or { 0, 0 }
+        ox, oy = off[1], off[2]
+    end
+    dock_offsets[button:Address()] = { ox + dx, oy + dy }
+    button:SetDockOffset(ox + dx, oy + dy)
 end
 
 local polls = 0
@@ -406,6 +422,10 @@ local function refresh()
     local button = get_or_create_button(holder)
     if not button then
         return
+    end
+    local placed, perr = pcall(place_button, button)
+    if not placed then
+        log("placing button failed: %s", tostring(perr))
     end
     if not dumped_visible then
         dumped_visible = true
