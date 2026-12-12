@@ -173,7 +173,7 @@ end
 -- faction is the faction asking (the event is shown to it). kind/id is one of
 --   "u", cqi       a unit on the map (CcoCampaignUnit), any faction
 --   "c", cqi       a character (CcoCampaignCharacter), any faction
---   "r", unit key  a unit type, e.g. a recruitment or allied recruitment card (CcoMainUnitRecord)
+--   "r", unit key  a unit type, e.g. a recruitment or allied recruitment card (CcoUnitDetails)
 local function resolve(faction, kind, id)
     if not lore_mod_loaded() then
         return nil, "The Lore mod isn't enabled."
@@ -244,6 +244,16 @@ local function context_id(c, cco_type)
     return id
 end
 
+-- The unit type key in a component's CcoUnitDetails context, or nil. The game's panel layout draws
+-- every card (army unit, recruitment, allied recruitment...) from this context.
+local function details_key(c)
+    local ok, key = pcall(function()
+        local details = c:GetContextObject("CcoUnitDetails")
+        return details and details:Call("UnitRecordContext.Key")
+    end)
+    return ok and type(key) == "string" and key ~= "" and key or nil
+end
+
 ---------------------------------------------------------------------------
 -- diagnostics (debug log on): dump the real UI layout around the unit info panel
 ---------------------------------------------------------------------------
@@ -269,7 +279,7 @@ local function describe_uic(c)
     local char = context_id(c, "CcoCampaignCharacter")
     local record = context_id(c, "CcoMainUnitRecord")
     return string.format(
-        "%s vis=%s/%s pos=%d,%d size=%dx%d prio=%s unit=%s char=%s record=%s",
+        "%s vis=%s/%s pos=%d,%d size=%dx%d prio=%s unit=%s char=%s record=%s details=%s",
         c:Id(),
         tostring(c:Visible()),
         tostring(c:Visible(true)),
@@ -280,7 +290,8 @@ local function describe_uic(c)
         tostring(c.Priority and c:Priority()),
         tostring(unit),
         tostring(char),
-        tostring(record)
+        tostring(record),
+        tostring(details_key(c))
     )
 end
 
@@ -345,36 +356,58 @@ local function unit_record_key(cqi)
     return ok and type(key) == "string" and key or nil
 end
 
--- What the unit info panel is showing: kind, id (see resolve). Components are checked from the most
--- specific to the holder, because the holder (and sometimes the panel) keeps the context of the
--- last selected army unit while the panel shows something else, e.g. an allied recruitment card.
--- That stale unit context was why replaying a Gyrocopters card showed the Varghulfs event.
-local function panel_target(holder)
-    local candidates = {
-        find_uicomponent(holder, "unit_information"),
-        find_uicomponent(holder, "info_panel"),
-        find_uicomponent(holder, "agent_details"),
-        find_uicomponent(holder, "agent_panel"),
-        holder,
-    }
-    for _, c in ipairs(candidates) do
-        local unit = tonumber(context_id(c, "CcoCampaignUnit"))
-        local char = tonumber(context_id(c, "CcoCampaignCharacter"))
-        local record = context_id(c, "CcoMainUnitRecord")
-        if unit and record and unit_record_key(unit) ~= record then
-            unit = nil -- left over from another card: the record is what's shown
-        end
-        -- Lord and hero cards carry both a unit and a character context; the character is the
-        -- one with lore (a hero's unit has no unit commander, so the unit route found nothing).
-        if char then
-            return "c", char
-        elseif unit then
-            return "u", unit
-        elseif record then
-            return "r", record
+-- The unit type the visible panel is drawn from. unit_information passes CcoUnitDetails down to its
+-- children, so ask the ones that use it: custom_name_display shows the unit's category text.
+local function shown_unit_key(holder)
+    local info = find_uicomponent(holder, "info_panel")
+    if not info or not info:Visible(true) then
+        return nil
+    end
+    for _, name in ipairs({ "custom_name_display", "unit_category_icon", "short_description" }) do
+        local c = find_uicomponent(info, name)
+        local key = c and details_key(c)
+        if key then
+            return key
         end
     end
-    return nil
+    return details_key(info)
+end
+
+-- What the unit info panel is showing: kind, id (see resolve).
+--   1. A character or unit on the panel itself. Lord and hero cards carry both; the character is
+--      the one with lore (a hero's unit has no unit commander, so the unit route found nothing).
+--   2. Otherwise the unit type the panel is drawn from: recruitment and allied recruitment cards
+--      aren't units yet, so they have neither.
+--   3. The holder comes last: it can keep the last selected army unit while the panel shows
+--      something else (a Gyrocopters card once replayed the Varghulfs event that way).
+-- A unit whose type isn't the one being shown is a leftover too, and is ignored.
+local function panel_target(holder)
+    local shown = shown_unit_key(holder)
+    local function from(c)
+        if not c then
+            return nil
+        end
+        local char = tonumber(context_id(c, "CcoCampaignCharacter"))
+        if char then
+            return "c", char
+        end
+        local unit = tonumber(context_id(c, "CcoCampaignUnit"))
+        if unit and (not shown or unit_record_key(unit) == shown) then
+            return "u", unit
+        end
+        return nil
+    end
+
+    for _, name in ipairs({ "unit_information", "info_panel", "agent_details", "agent_panel" }) do
+        local kind, id = from(find_uicomponent(holder, name))
+        if kind then
+            return kind, id
+        end
+    end
+    if shown then
+        return "r", shown
+    end
+    return from(holder)
 end
 
 local last_shown -- "kind:id" of the target the button was last set up for
@@ -452,14 +485,7 @@ local function place_button(button)
     end
 end
 
-local polls = 0
-local dumped_visible = false
-
 local function refresh()
-    polls = polls + 1
-    if polls == 20 then
-        safe_dump("5 s after start") -- whether the holder exists at all, and where
-    end
     -- No visibility check: the holder reports itself hidden even while the panel shows.
     -- The button is a child of the panel, so it shows and hides with it.
     local holder = panel_holder()
@@ -473,12 +499,6 @@ local function refresh()
     local placed, perr = pcall(place_button, button)
     if not placed then
         log("placing button failed: %s", tostring(perr))
-    end
-    if not dumped_visible then
-        dumped_visible = true
-        cm:callback(function()
-            safe_dump("unit info panel visible")
-        end, 0.5)
     end
     local kind, id = panel_target(holder)
     -- Resolving can scan every faction's armies, so only do it when the target changes.
@@ -497,7 +517,9 @@ local function refresh()
         info, reason = resolve(faction, kind, id)
     end
     log("panel shows %s -> %s", key, tostring(info and info.event or reason))
-    safe_dump("panel shows " .. key)
+    if not kind and holder:Visible(true) then
+        safe_dump("panel visible but not identified") -- few dumps, so keep them for real misses
+    end
 
     local tt = "[[col:yellow]]Replay lore[[/col]]\nShow the Lore event for this unit again."
     if info then

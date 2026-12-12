@@ -165,6 +165,11 @@ function Uic:Resize(w, h) self.w, self.h = w, h end
 function Uic:MoveTo(x, y) self.x, self.y = x, y; self.dock_x = nil end
 -- like the game: *no value* (not nil) when the component has no such context
 function Uic:GetContextObjectId(t) if self.ctx and self.ctx[t] then return self.ctx[t] end end
+function Uic:GetContextObject(t)
+  assert(t == "CcoUnitDetails")
+  local key = self.details
+  if key then return { Call = function(_, e) assert(e == "UnitRecordContext.Key"); return key end } end
+end
 function Uic:ChildCount() return #self.kids end
 function Uic:Find(i) return self.kids[i + 1] end
 UIComponent = function(u) return u end
@@ -176,6 +181,8 @@ local tog = new("button_info_toggle", th); tog.x, tog.y = 400, 100
 info = new("unit_information", holder); info.x, info.y, info.w, info.h = 8, 435, 290, 592
 local ip = new("info_parent", info)
 info_panel = new("info_panel", ip); info_panel.x, info_panel.y, info_panel.w, info_panel.h = 8, 440, 290, 541
+-- the component the game draws the unit's category text in; carries CcoUnitDetails for any card
+name_display = new("custom_name_display", new("subheader", info_panel))
 local descr = new("descr_holder", info_panel)
 anchor = new("button_description_toggle", descr); anchor.x, anchor.y, anchor.w, anchor.h = 260, 483, 30, 30
 agent_details = new("agent_details", ip); agent_details.visible = false
@@ -194,6 +201,8 @@ end
 function button() return find_uicomponent(root, "lore_replay_button") end
 function show(kind, cqi)
   info.ctx = cqi and { [kind] = tostring(cqi) } or nil
+  local u = kind == "CcoCampaignUnit" and all_units[cqi]
+  name_display.details = u and u:unit_key() or nil
   cm.poll()
 end
 function click() fire("ComponentLClickUp", { string = "lore_replay_button" }) end
@@ -278,15 +287,24 @@ expect(button().state == "inactive", "inactive with nothing shown")
 -- allied recruitment card: the panel shows a unit type while the holder (and the panel) still
 -- carry the last selected army unit. Must replay the card's unit, not the stale one.
 holder.ctx = { CcoCampaignUnit = "101" }
-info.ctx = { CcoCampaignUnit = "101", CcoMainUnitRecord = "gyrocopter_0" }
+info.ctx = { CcoCampaignUnit = "101" }
+name_display.details = "gyrocopter_0"
 cm.poll()
 expect(button().state == "active", "active for allied recruitment card")
 click()
 expect(last().title == "gyro_event_title", "replays the card's unit, not the stale one: " .. tostring(last().title))
+-- as logged in game: the panel itself has no unit, character or record context at all
+info.ctx = nil
+name_display.details = "ironguts_0"
+cm.poll()
+expect(button().state == "active", "active when only CcoUnitDetails identifies the card")
+click()
+expect(last().title == "ironguts_0_title", "replays from CcoUnitDetails, not the stale holder")
 holder.ctx = nil
 
 -- a card with only a unit type (recruitment pool), no lore
-show("CcoMainUnitRecord", "some_unit_without_lore")
+name_display.details = "some_unit_without_lore"
+cm.poll()
 expect(button().state == "inactive", "inactive for unit type without lore")
 
 -- enemy unit on the map, and an enemy lord (agent lore of *their* culture)
@@ -302,11 +320,11 @@ local before = #shown
 CampaignUI.TriggerCampaignScriptEvent(7, "lore_replay:u:999")
 expect(#shown == before, "unknown unit refused")
 
--- the UI dump ran when the panel first showed and lists the button
+-- the UI dump runs only when a visible panel can't be identified, and lists the button
 local dump = table.concat(dump_text)
-expect(dump:find("unit info panel visible"), "dump written")
+expect(dump:find("panel visible but not identified"), "dump written")
 expect(dump:find("root > unit_info_panel_holder > unit_information > info_parent > info_panel > lore_replay_button"), "dump lists the button path")
-expect(dump:find("unit=101"), "dump shows context ids")
+expect(dump:find("details="), "dump shows the unit details context")
 
 -- Lore mod missing
 unit_lore_lib = nil

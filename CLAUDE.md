@@ -24,12 +24,11 @@ unit/agent lore event only on first recruitment; this adds a button to replay it
   the model side re-resolves and only accepts the triggering faction's own units/characters.
 
 ## Targets
-- Panel contexts are read from unit_information first, the holder last: the holder (and sometimes the
-  panel) keeps the last selected army unit's CcoCampaignUnit while showing e.g. an allied recruitment
-  card. If a component has both a unit and a CcoMainUnitRecord that disagree, the record wins.
-  (Assumption, not yet seen in a dump: pool cards carry CcoMainUnitRecord = unit key.)
-- Debug log: MCT also stores settings in the save, so editing mct_registry.lua is overwritten on load;
-  toggle it in the in-game MCT menu. Log: lore_replay_log.txt; dumps: lore_replay_ui_dump.txt (game folder).
+- `panel_target`: character, then unit on unit_information and its panels; else the unit type from
+  `CcoUnitDetails.UnitRecordContext.Key` on info_panel > subheader > custom_name_display; the holder last,
+  since it can keep the last selected army unit. A unit whose type differs from the shown one is ignored.
+- Recruitment/allied recruitment cards have no unit, character or CcoMainUnitRecord id on the panel (logged
+  `nil:nil` in game). unit_information.twui.xml propagates everything to its children as CcoUnitDetails.
 - Trigger payloads: `u:<cqi>`, `c:<cqi>`, `r:<unit key>`. Units of any faction (own faction searched
   first); agent lore uses the character's own culture. Resolve runs only when the target changes.
 
