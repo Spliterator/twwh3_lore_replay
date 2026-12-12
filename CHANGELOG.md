@@ -9,6 +9,10 @@ deploy with `tools/deploy.py` once the game is closed.
 ### Added
 - Launcher thumbnail: an open tome inside a replay arrow.
 
+### Fixed
+- The replay button now appears in the top-right of the unit information panel, next to the round
+  header button. Before, it was hidden, and then sat under the panel's bottom-left corner.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added

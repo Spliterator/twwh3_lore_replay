@@ -27,4 +27,6 @@ unit/agent lore event only on first recruitment; this adds a button to replay it
 Layout (dump 2026-12-12): visible panel is hud_campaign > unit_info_panel_adopter > unit_information_parent >
 unit_info_panel_holder_parent > unit_info_panel_holder > unit_information; the CcoCampaignUnit id sits on
 unit_information. Its button_holder (vanilla pin) is hidden, and Visible(true) returned false for everything,
-so the script does not gate on visibility. Button placement is a measured offset from the header button.
+so the script does not gate on visibility. The round_small_button template docks bottom-left (MoveTo left it
+under the panel's bottom-left corner), so the button uses SetDockingPoint(3) + SetDockOffset instead.
+Verified 2026-12-12: clicking it replayed the Skeleton Warriors lore event. Top-right placement not yet seen.

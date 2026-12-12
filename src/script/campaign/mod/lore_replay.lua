@@ -352,11 +352,20 @@ local function get_or_create_button(holder)
         button:SetCanResizeHeight(true)
         button:Resize(BUTTON_SIZE, BUTTON_SIZE)
     end)
-    local px, py = parent:Position()
-    local pw = parent:Dimensions()
-    local bw, bh = button:Dimensions()
-    button:MoveTo(px + pw - FROM_RIGHT - bw, py + CENTRE_Y - math.floor(bh / 2))
-    log("created button under %s at %d,%d", parent:Id(), button:Position())
+    -- The template docks to the parent's bottom-left (where MoveTo's result ended up in game), so
+    -- dock to the top-right instead and offset from there; that also follows the panel around.
+    local _, bh = button:Dimensions()
+    local docked = pcall(function()
+        button:SetDockingPoint(3) -- top right
+        button:SetDockOffset(-FROM_RIGHT, CENTRE_Y - math.floor(bh / 2))
+    end)
+    if not docked then
+        local px, py = parent:Position()
+        local pw = parent:Dimensions()
+        local bw = button:Dimensions()
+        button:MoveTo(px + pw - FROM_RIGHT - bw, py + CENTRE_Y - math.floor(bh / 2))
+    end
+    log("created button under %s (docked %s)", parent:Id(), tostring(docked))
     last_shown = nil
     return button
 end

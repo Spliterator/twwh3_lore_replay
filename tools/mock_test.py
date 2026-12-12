@@ -117,6 +117,8 @@ function Uic:SetVisible(v) self.visible = v end
 function Uic:Visible() return self.visible end
 function Uic:Position() return self.x, self.y end
 function Uic:Dimensions() return self.w or 30, self.h or 30 end
+function Uic:SetDockingPoint(d) self.dock = d end
+function Uic:SetDockOffset(x, y) self.dock_x, self.dock_y = x, y end
 function Uic:SetCanResizeWidth() end
 function Uic:SetCanResizeHeight() end
 function Uic:Resize(w, h) self.w, self.h = w, h end
@@ -164,7 +166,7 @@ local function last() return shown[#shown] end
 -- regular unit, listed under a shared event
 show("CcoCampaignUnit", 101)
 expect(button() and button().state == "active", "button active for ogres_1")
-expect(button().x == 8 + 290 - 53 - 28 and button().y == 435 + 62 - 14, "button left of the header button")
+expect(button().dock == 3 and button().dock_x == -53 and button().dock_y == 62 - 14, "docked top-right, left of the header button")
 expect(find_uicomponent(info, "lore_replay_button"), "button lives in the visible panel")
 click()
 expect(#shown == 1 and last().title == "ogres_event_title" and last().img == 1111, "ogres event shown")
