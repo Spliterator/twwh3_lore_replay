@@ -15,8 +15,8 @@ unit/agent lore event only on first recruitment; this adds a button to replay it
   `agent_lore_lib.get_lore_from_culture(culture)` (event -> subtypes), `*.get_image_from_culture`.
   Shows the event with `cm:show_message_event_located(faction, ev.."_title", ev.."_subtitle",
   ev.."_description", x, y, true, image)`, same as the Lore mod. Its fired flags are untouched.
-- Button lives in `unit_info_panel_holder > button_holder`, left of `info_toggle_holder >
-  button_info_toggle` (the vanilla pin). A 250 ms real-time poll creates/updates it and reads the
+- Button lives in `unit_info_panel_holder > unit_information` (the visible panel), left of the round
+  stats/description button in its header. A 250 ms real-time poll creates/updates it and reads the
   panel target from `GetContextObjectId("CcoCampaignUnit")` / `("CcoCampaignCharacter")` on the holder
   or its `unit_information` / `info_panel` / `agent_details` / `agent_panel` children.
 - Lord/hero unit cards: `unit:has_unit_commander()` -> agent lore by subtype, falling back to unit lore.
