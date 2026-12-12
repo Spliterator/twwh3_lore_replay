@@ -6,6 +6,9 @@ deploy with `tools/deploy.py` once the game is closed.
 
 ## [Unreleased]
 
+### Added
+- Launcher thumbnail: an open tome inside a replay arrow.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added
