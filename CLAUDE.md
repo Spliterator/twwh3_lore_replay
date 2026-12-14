@@ -3,6 +3,9 @@
 Companion to "Lore" (Workshop 2789857945, `ll_lore_3.pack`, not ours). The Lore mod fires each
 unit/agent lore event only on first recruitment; this adds a button to replay it.
 
+Engine findings that hold for any mod are in `../twwh3_tools/skill/twwh3-modding/references/`
+(`engine-findings.md`, `live-testing.md`); only what is about this mod is here.
+
 ## Layout
 - `src/` is the pack contents: `script/campaign/mod/lore_replay.lua` (the mod) and
   `script/mct/settings/lore_replay.lua` (MCT page, debug log only).
@@ -36,12 +39,10 @@ unit/agent lore event only on first recruitment; this adds a button to replay it
 ## UI findings (2560x1440, dumps of 2026-12-12)
 - Visible panel: hud_campaign > unit_info_panel_adopter > unit_information_parent >
   unit_info_panel_holder_parent > unit_info_panel_holder > unit_information > info_parent > info_panel
-  (agent_details for lone heroes). The button must be a child of info_panel/agent_details: as a child of
-  unit_information it's drawn behind the background.
+  (agent_details for lone heroes). The button is a child of info_panel/agent_details.
 - Placement: each poll, while the parent is visible, MoveTo's the button left of `button_description_toggle`
-  (the round header button, 260,483 30x30). Don't use SetDockingPoint(3) (it landed bottom-centre) or
-  correct positions while hidden (they're stale; one button ran off to 20294,-14792).
-- GetContextObjectId returns *no value* (not nil) when absent: go through `context_id` before tonumber.
+  (the round header button, 260,483 30x30). Docking or moving it while hidden went wrong (it once ran off to
+  20294,-14792). Read context ids through `context_id`, which handles the missing ones.
 
 ## In-game status
 Verified 2026-12-12 (0.1.1): placement, own units, enemy units, an allied/foreign hero, and an allied
