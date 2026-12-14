@@ -1,8 +1,8 @@
 # Changelog
 
-Release steps: run `tools/mock_test.py`, bump `version` in `pyproject.toml`, move the Unreleased notes
+Release steps: run `python -m pytest`, bump `version` in `pyproject.toml`, move the Unreleased notes
 under a new version heading, commit (`... (X.Y.Z)`), tag with `git tag -a vX.Y.Z -m "vX.Y.Z"`, then
-deploy with `tools/deploy.py` once the game is closed.
+deploy with `tools/wh3.py deploy` once the game is closed.
 
 ## [Unreleased]
 

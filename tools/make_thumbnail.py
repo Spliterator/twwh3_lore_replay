@@ -6,29 +6,17 @@ usage: make_thumbnail.py
 import math
 import os
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
+from wh3 import ROOT, thumbnail
 
-ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 OUT = os.path.join(ROOT, "assets", "lore_replay.png")
-S = 4  # supersample
-W = 256 * S
-GOLD = (222, 178, 92)
-GOLD_DARK = (110, 76, 30)
+S, W, GOLD, GOLD_DARK = thumbnail.S, thumbnail.W, thumbnail.GOLD, thumbnail.GOLD_DARK
 PAGE = (236, 218, 176)
 PAGE_SHADE = (198, 172, 122)
 INK = (120, 88, 50)
 BG = (12, 16, 26)
 
 Point = tuple[float, float]
-
-
-def font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    for name in ("georgiab.ttf", "timesbd.ttf", "arialbd.ttf"):
-        try:
-            return ImageFont.truetype(name, size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
 
 
 def bezier(p0: Point, p1: Point, p2: Point, n: int = 40) -> list[Point]:
@@ -114,9 +102,7 @@ def main() -> None:
             (W / 2 - r, W * 0.5 - r, W / 2 + r, W * 0.5 + r),
             fill=(int(12 + 70 * c), int(16 + 42 * c), int(26 + 6 * c)),
         )
-    d.rounded_rectangle(
-        (6 * S, 6 * S, W - 6 * S, W - 6 * S), radius=24 * S, outline=GOLD_DARK, width=6 * S
-    )
+    thumbnail.border(d)
 
     # replay arrow: a circle around the book with a gap at the top, head pointing into it
     cx, cy, r = W / 2, W * 0.465, 80 * S
@@ -128,10 +114,8 @@ def main() -> None:
     page(d, spine, 1, top, bottom)
     d.line([(spine, top + 14 * S), (spine, bottom + 14 * S)], fill=GOLD_DARK, width=3 * S)
 
-    d.text((cx, W * 0.885), "LORE", font=font(30 * S), fill=GOLD, anchor="mm")
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    img.resize((256, 256), Image.Resampling.LANCZOS).save(OUT)
-    print("wrote", OUT)
+    d.text((cx, W * 0.885), "LORE", font=thumbnail.font(30 * S), fill=GOLD, anchor="mm")
+    thumbnail.save(img, OUT)
 
 
 if __name__ == "__main__":
