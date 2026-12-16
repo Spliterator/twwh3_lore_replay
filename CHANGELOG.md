@@ -6,6 +6,9 @@ deploy with `tools/wh3.py deploy` once the game is closed.
 
 ## [Unreleased]
 
+### Added
+- MIT license and a README for building from source.
+
 ## [0.1.1] - 2026-12-12
 
 ### Added
